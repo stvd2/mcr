@@ -1,6 +1,6 @@
 # بوابة الإحالات الطبية وإدارة الأسرّة
 
-منظومة متكاملة باللغة العربية (`RTL`) لإدارة الإحالات الطبية الصادرة والواردة وتوزيع الأسرّة الحية، مبنية على **React + Vite + Express + Drizzle ORM + PostgreSQL (Cloud SQL) + Firebase Auth**.
+منظومة متكاملة باللغة العربية (`RTL`) لإدارة الإحالات الطبية الصادرة والواردة وتوزيع الأسرّة الحية، مبنية على **React + Vite + Express + Drizzle ORM + PostgreSQL (Supabase) + Firebase Auth**.
 
 ## الأدوار الوظيفية الستة (RBAC)
 1. **المدير الطبي (`medical_director`)**: لوحة قيادية حية بمؤشرات ورسوم بيانية للإحالات الصادرة والواردة والمنقولة وسعة الأسرّة المتبقية.
@@ -12,12 +12,12 @@
 
 ## المتطلبات وبيئة التشغيل
 - Node.js 20+
-- قاعدة بيانات **PostgreSQL** (Cloud SQL أو خادم PostgreSQL مستقل)
+- قاعدة بيانات **PostgreSQL** (Supabase Session Pooler أو خادم PostgreSQL متوافق)
 - مشروع **Firebase Authentication** (تفعيل مزود Google Sign-In)
 
 ### 1. إعداد المتغيرات البيئية والمصادقة
 انسخ ملف `.env.example` إلى `.env` على الخادم فقط (لا ترفع `.env` إلى المستودع أبداً؛ ملف `.gitignore` يستبعد `.env*` تلقائياً):
-- متغيرات قاعدة البيانات للتطبيق: `SQL_HOST`، `SQL_DB_NAME`، `SQL_USER`، `SQL_PASSWORD`
+- متغير قاعدة البيانات المفضل للتطبيق: `DATABASE_URL` مع `?sslmode=require`؛ أو المتغيرات البديلة `SQL_HOST`، `SQL_DB_NAME`، `SQL_USER`، `SQL_PASSWORD` و`SQL_SSL`
 - متغيرات الترحيل الإداري (`Drizzle Kit`): `SQL_ADMIN_USER`، `SQL_ADMIN_PASSWORD`
 - رابط التطبيق: `APP_URL`
 - المصادقة (`Firebase Auth`): إعدادات تطبيق الويب في `firebase-applet-config.json` (`projectId`, `apiKey`, `authDomain`, `appId`) مع الحفاظ على ثبات الجلسة عبر `browserLocalPersistence`. عند الاستضافة خارج Google Cloud Run، اضبط `GOOGLE_APPLICATION_CREDENTIALS` على الخادم فقط.
@@ -27,7 +27,20 @@
 npx drizzle-kit push --config=src/db/drizzle.config.ts
 ```
 
-### 3. أوامر التشغيل والبناء والنشر
+يستخدم `src/db` اتصال `DATABASE_URL` مع SSL غير متحقق من الشهادة (`rejectUnauthorized: false`) ليتوافق مع Session Pooler في Supabase، ويعود تلقائيًا إلى متغيرات `SQL_*` عند غياب `DATABASE_URL`.
+
+### 3. تهيئة مدير النظام ومزامنة مستخدمي Firebase
+يتطلب السكريبت اعتماد Firebase Admin على الخادم (`GOOGLE_APPLICATION_CREDENTIALS`). عند إنشاء مدير النظام لأول مرة، يطبع كلمة المرور مرة واحدة فقط ولا يخزنها في المستودع:
+```bash
+SEED_ADMIN_EMAIL="admin@example.com" npm run seed:admin
+```
+ولمزامنة المستخدمين الموجودين في Firebase إلى جدول `users`:
+```bash
+npm run sync:users
+```
+إذا لم يوجد أي مدير نظام، فإن أول مستخدم مصادق عليه يُرقّى تلقائيًا إلى `sys_admin` (المخزن في قاعدة البيانات كدور `admin`).
+
+### 4. أوامر التشغيل والبناء والنشر
 ```bash
 # تثبيت الاعتماديات
 npm install
@@ -43,7 +56,7 @@ npm run build
 npm run start
 ```
 
-### 4. الرفع على مستودع GitHub
+### 5. الرفع على مستودع GitHub
 ```bash
 git remote set-url origin https://github.com/stvd2/mcr.git
 git branch -M main

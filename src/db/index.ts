@@ -20,11 +20,21 @@ function isExpectedIdleDisconnect(err: unknown): boolean {
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const poolConfig = process.env.DATABASE_URL
+      ? {
+          connectionString: process.env.DATABASE_URL,
+          ssl: { rejectUnauthorized: false },
+        }
+      : {
+          host: process.env.SQL_HOST,
+          user: process.env.SQL_USER,
+          password: process.env.SQL_PASSWORD,
+          database: process.env.SQL_DB_NAME,
+          ssl: process.env.SQL_SSL === 'false' ? false : { rejectUnauthorized: false },
+        };
+
     global._postgresPool = new Pool({
-      host: process.env.SQL_HOST,
-      user: process.env.SQL_USER,
-      password: process.env.SQL_PASSWORD,
-      database: process.env.SQL_DB_NAME,
+      ...poolConfig,
       max: 5,
       min: 0,
       idleTimeoutMillis: 2000,

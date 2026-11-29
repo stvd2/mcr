@@ -25,7 +25,8 @@ export interface AuthRequest extends Request {
   dbUser?: DbUserRow;
 }
 
-const BOOTSTRAP_ADMIN_EMAIL = 'stvd43@gmail.com';
+const BOOTSTRAP_ADMIN_EMAIL =
+  process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() || 'stvd43@gmail.com';
 
 export async function getOrCreateAuthenticatedUser(decoded: DecodedIdToken): Promise<DbUserRow> {
   const email = (decoded.email ?? `${decoded.uid}@hospital.local`).toLowerCase();
