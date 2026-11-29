@@ -20,7 +20,7 @@
 - متغير قاعدة البيانات المفضل للتطبيق: `DATABASE_URL` مع `?sslmode=require`؛ أو المتغيرات البديلة `SQL_HOST`، `SQL_DB_NAME`، `SQL_USER`، `SQL_PASSWORD` و`SQL_SSL`
 - متغيرات الترحيل الإداري (`Drizzle Kit`): `SQL_ADMIN_USER`، `SQL_ADMIN_PASSWORD`
 - رابط التطبيق: `APP_URL`
-- المصادقة (`Firebase Auth`): إعدادات تطبيق الويب في `firebase-applet-config.json` (`projectId`, `apiKey`, `authDomain`, `appId`) مع الحفاظ على ثبات الجلسة عبر `browserLocalPersistence`. عند الاستضافة خارج Google Cloud Run، اضبط `GOOGLE_APPLICATION_CREDENTIALS` على الخادم فقط.
+- المصادقة (`Firebase Auth`): إعدادات تطبيق الويب في `firebase-applet-config.json` (`projectId`, `apiKey`, `authDomain`, `appId`) مع الحفاظ على ثبات الجلسة عبر `browserLocalPersistence`. على Vercel اضبط متغيرات الخادم السرية `FIREBASE_PROJECT_ID` و`FIREBASE_CLIENT_EMAIL` و`FIREBASE_PRIVATE_KEY`؛ يحوّل التطبيق تلقائيًا تسلسلات `\\n` في المفتاح الخاص إلى أسطر فعلية.
 
 ### 2. إنشاء/تحديث جداول قاعدة البيانات
 ```bash
@@ -30,7 +30,7 @@ npx drizzle-kit push --config=src/db/drizzle.config.ts
 يستخدم `src/db` اتصال `DATABASE_URL` مع SSL غير متحقق من الشهادة (`rejectUnauthorized: false`) ليتوافق مع Session Pooler في Supabase، ويعود تلقائيًا إلى متغيرات `SQL_*` عند غياب `DATABASE_URL`.
 
 ### 3. تهيئة مدير النظام ومزامنة مستخدمي Firebase
-يتطلب السكريبت اعتماد Firebase Admin على الخادم (`GOOGLE_APPLICATION_CREDENTIALS`). عند إنشاء مدير النظام لأول مرة، يطبع كلمة المرور مرة واحدة فقط ولا يخزنها في المستودع:
+يتطلب السكريبت اعتماد Firebase Admin على الخادم (`FIREBASE_PROJECT_ID` و`FIREBASE_CLIENT_EMAIL` و`FIREBASE_PRIVATE_KEY`). عند إنشاء مدير النظام لأول مرة، يطبع كلمة المرور مرة واحدة فقط ولا يخزنها في المستودع:
 ```bash
 SEED_ADMIN_EMAIL="admin@example.com" npm run seed:admin
 ```
