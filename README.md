@@ -1,11 +1,51 @@
-<div align="center">
+# بوابة الإحالات الطبية وإدارة الأسرّة
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+منظومة متكاملة باللغة العربية (`RTL`) لإدارة الإحالات الطبية الصادرة والواردة وتوزيع الأسرّة الحية، مبنية على **React + Vite + Express + Drizzle ORM + PostgreSQL (Cloud SQL) + Firebase Auth**.
 
-  <h1>Built with AI Studio</h2>
+## الأدوار الوظيفية الستة (RBAC)
+1. **المدير الطبي (`medical_director`)**: لوحة قيادية حية بمؤشرات ورسوم بيانية للإحالات الصادرة والواردة والمنقولة وسعة الأسرّة المتبقية.
+2. **المنسق (`coordinator`)**: استقبال وتصنيف الإحالات الواردة وتعيين الطبيب، سحب بيانات HIS، التحقق من الأهلية وتاريخ انتهاء الوثيقة، إدخال الرقم الوزاري، والمتابعة حتى الإغلاق.
+3. **الطبيب (`physician` / `doctor`)**: إنشاء الإحالات الصادرة (مع إلزام بيانات التأمين الأساسية للزائر)، تعبئة نموذج شراء الخدمة، والرد السريري على الإحالات الواردة عبر نماذج `MCR20290` المعتمدة القابلة للطباعة.
+4. **إدارة الأسرّة (`bed_manager` / `beds`)**: التحقق من توفر السرير، التسكين الداخلي والإغلاق الداخلي أو الحجز المبدئي، وتأكيد التسكين الفعلي أو التوجيه التلقائي عند عدم التوفر.
+5. **التأمين (`insurance`)**: حصر الصلاحية في إدخال رمز `DRG` وكود التأمين ورموز `ICD` فقط للزوار غير المؤهلين ثم إعادة المعاملة للطبيب.
+6. **مدير النظام (`sys_admin` / `admin`)**: اعتماد طلبات التسجيل الجديدة، إدارة الحسابات، مصفوفة الصلاحيات للأدوار الستة، والإعدادات التقنية.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## المتطلبات وبيئة التشغيل
+- Node.js 20+
+- قاعدة بيانات **PostgreSQL** (Cloud SQL أو خادم PostgreSQL مستقل)
+- مشروع **Firebase Authentication** (تفعيل مزود Google Sign-In)
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+### 1. إعداد المتغيرات البيئية والمصادقة
+انسخ ملف `.env.example` إلى `.env` على الخادم فقط (لا ترفع `.env` إلى المستودع أبداً؛ ملف `.gitignore` يستبعد `.env*` تلقائياً):
+- متغيرات قاعدة البيانات للتطبيق: `SQL_HOST`، `SQL_DB_NAME`، `SQL_USER`، `SQL_PASSWORD`
+- متغيرات الترحيل الإداري (`Drizzle Kit`): `SQL_ADMIN_USER`، `SQL_ADMIN_PASSWORD`
+- رابط التطبيق: `APP_URL`
+- المصادقة (`Firebase Auth`): إعدادات تطبيق الويب في `firebase-applet-config.json` (`projectId`, `apiKey`, `authDomain`, `appId`) مع الحفاظ على ثبات الجلسة عبر `browserLocalPersistence`. عند الاستضافة خارج Google Cloud Run، اضبط `GOOGLE_APPLICATION_CREDENTIALS` على الخادم فقط.
 
-</div>
+### 2. إنشاء/تحديث جداول قاعدة البيانات
+```bash
+npx drizzle-kit push --config=src/db/drizzle.config.ts
+```
+
+### 3. أوامر التشغيل والبناء والنشر
+```bash
+# تثبيت الاعتماديات
+npm install
+
+# فحص الأنواع والتحقق البرمجي
+npm run lint
+
+# تشغيل بيئة التطوير (Express + Vite على المنفذ 3000)
+npm run dev
+
+# بناء نسخة الإنتاج وتشغيلها
+npm run build
+npm run start
+```
+
+### 4. الرفع على مستودع GitHub
+```bash
+git remote add origin https://github.com/stvd2/main.git
+git branch -M main
+git push -u origin main
+```

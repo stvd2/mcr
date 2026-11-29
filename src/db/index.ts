@@ -1,0 +1,50 @@
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import * as schema from './schema.ts';
+
+declare global {
+  var _postgresPool: Pool | undefined;
+}
+
+function isExpectedIdleDisconnect(err: unknown): boolean {
+  const e = err as { code?: string; message?: string };
+  const msg = (e?.message ?? '').toLowerCase();
+  const code = e?.code ?? '';
+  return (
+    code === 'ECONNRESET' ||
+    code === '57P01' ||
+    msg.includes('connection terminated unexpectedly') ||
+    msg.includes('connection ended unexpectedly')
+  );
+}
+
+export const createPool = () => {
+  if (!global._postgresPool) {
+    global._postgresPool = new Pool({
+      host: process.env.SQL_HOST,
+      user: process.env.SQL_USER,
+      password: process.env.SQL_PASSWORD,
+      database: process.env.SQL_DB_NAME,
+      max: 5,
+      min: 0,
+      idleTimeoutMillis: 2000,
+      allowExitOnIdle: true,
+      connectionTimeoutMillis: 25000,
+      keepAlive: false,
+    });
+
+    global._postgresPool.on('error', (err) => {
+      // Cloud SQL Developer Edition closes idle sockets when scaling to zero.
+      // pg.Pool automatically evicts the terminated idle client; ignore expected idle drops cleanly.
+      if (isExpectedIdleDisconnect(err)) {
+        return;
+      }
+      console.error('SQL pool error:', err?.message || err);
+    });
+  }
+  return global._postgresPool;
+};
+
+const pool = createPool();
+
+export const db = drizzle(pool, { schema });

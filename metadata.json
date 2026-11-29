@@ -1,0 +1,6 @@
+{
+  "name": "بوابة الإحالات الطبية وإدارة الأسرّة",
+  "description": "منظومة متكاملة لإدارة الإحالات الطبية الصادرة والواردة وتوزيع الأسرّة وصلاحيات الأدوار الوظيفية الستة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1200 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'path';
+import { eq } from 'drizzle-orm';
+import { createServer as createViteServer } from 'vite';
+import { AuthRequest, requireApproved, requireAuth } from './src/middleware/auth.ts';
+import { db } from './src/db/index.ts';
+import { users } from './src/db/schema.ts';
+import {
+  addReferralAttachmentDb,
+  addUserAccountDb,
+  approveOrRejectUserDb,
+  assignOutboundBedAndCloseInternalDb,
+  canAccessReferralChat,
+  checkReferralAccessDb,
+  classifyAndAssignInboundDb,
+  classifyReferralDb,
+  closeReferralDb,
+  completeInboundClinicalProceduresDb,
+  completeServicePurchaseDb,
+  confirmActualBedPlacementDb,
+  createOutboundReferralDb,
+  getAttachmentWithReferralDb,
+  getFullBootstrapState,
+  getReferralMessagesAndAttachmentsDb,
+  hasRolePermissionDb,
+  issueMinisterialNumberDb,
+  markNotificationsReadDb,
+  postReferralMessageDb,
+  pullHisDataDb,
+  receiveExternalInboundDb,
+  reserveBedForInboundDb,
+  returnInboundNoBedDb,
+  routeOutboundNoBedDb,
+  submitInsuranceCodingDb,
+  submitMedicalResponseDb,
+  toggleBedMaintenanceDb,
+  updateRolePermissionDb,
+  updateSettingsDb,
+  updateUserAccountDb,
+  upsertAmbulanceTransferDb,
+} from './src/db/repository.ts';
+import {
+  AmbulanceTransferStatus,
+  CaseClassification,
+  dbRoleToRoleId,
+  OutboundReferralType,
+  PatientEligibility,
+  PermissionId,
+  ReferralStatus,
+  RoleId,
+  roleIdToDbRole,
+} from './src/types/rbac.ts';
+
+const ALLOWED_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'text/plain',
+]);
+
+const ALLOWED_OUTBOUND_TYPES = new Set<OutboundReferralType>([
+  'inpatient',
+  'emergency',
+  'life_saving',
+  'outpatient',
+]);
+
+const ALLOWED_ELIGIBILITIES = new Set<PatientEligibility>([
+  'eligible',
+  'visitor',
+  'unknown_identity',
+]);
+
+const ALLOWED_BED_CATEGORIES = new Set<'عناية' | 'عادي' | 'عزل'>([
+  'عناية',
+  'عادي',
+  'عزل',
+]);
+
+const ALLOWED_GENDERS = new Set<'ذكر' | 'أنثى'>(['ذكر', 'أنثى']);
+
+const ALLOWED_ROLE_IDS = new Set<RoleId>([
+  'medical_director',
+  'coordinator',
+  'physician',
+  'bed_manager',
+  'insurance',
+  'sys_admin',
+]);
+
+const ALLOWED_CLASSIFICATIONS = new Set<CaseClassification>([
+  'life_saving',
+  'emergency',
+  'inpatient',
+  'outpatient',
+  'urgent',
+  'routine',
+  'service_purchase',
+]);
+
+const ALLOWED_MEDICAL_DECISIONS = new Set([
+  'accepted',
+  'accepted_with_notes',
+  'more_info_needed',
+  'declined',
+]);
+
+const ALLOWED_AMBULANCE_STATUSES = new Set<AmbulanceTransferStatus>([
+  'pending',
+  'transferred',
+  'not_transferred',
+]);
+
+function computeOutboundInitialRoutingServer(
+  outboundType: OutboundReferralType,
+  patientEligibility: PatientEligibility
+): { status: ReferralStatus; destinationLabel: string } {
+  if (outboundType === 'inpatient' || outboundType === 'emergency') {
+    return {
+      status: 'awaiting_bed_check',
+      destinationLabel: 'إدارة الأسرّة (توجيه تلقائي لحالات التنويم والطارئة)',
+    };
+  }
+  if (patientEligibility === 'visitor' && outboundType !== 'life_saving') {
+    return {
+      status: 'routed_to_insurance',
+      destinationLabel: 'قسم التأمين (توجيه تلقائي للزائر غير المنقذ لحياته)',
+    };
+  }
+  return {
+    status: 'awaiting_coordinator_his',
+    destinationLabel: 'المنسق (توجيه تلقائي لباقي الحالات)',
+  };
+}
+
+async function startServer() {
+  const app = express();
+  const PORT = 3000;
+
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '10mb' }));
+
+  // 1. Auth Session & Pending Registration Endpoints
+  app.get('/api/auth/session', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const dbUser = req.dbUser!;
+      res.json({
+        user: {
+          id: `db-usr-${dbUser.id}`,
+          uid: dbUser.uid,
+          fullName: dbUser.fullName,
+          username: dbUser.username,
+          email: dbUser.email,
+          roleId: dbRoleToRoleId(dbUser.role),
+          department: dbUser.department,
+          approvalStatus: dbUser.approvalStatus,
+          requestedRole: dbUser.requestedRole
+            ? dbRoleToRoleId(dbUser.requestedRole)
+            : undefined,
+          active: dbUser.active,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر التحقق من الجلسة.' });
+    }
+  });
+
+  app.post('/api/auth/register-request', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const dbUser = req.dbUser!;
+      const { fullName, department, requestedRole } = req.body as {
+        fullName?: string;
+        department?: string;
+        requestedRole?: RoleId;
+      };
+
+      if (!fullName || !fullName.trim()) {
+        return res.status(400).json({ error: 'يرجى إدخال الاسم الكامل.' });
+      }
+
+      const mappedRequestedRole = requestedRole
+        ? roleIdToDbRole(requestedRole)
+        : 'doctor';
+
+      const updated = await db
+        .update(users)
+        .set({
+          fullName: fullName.trim(),
+          department: department?.trim() || 'القسم الطبي',
+          requestedRole: mappedRequestedRole,
+          lastActive: 'بانتظار اعتماد مدير النظام',
+        })
+        .where(eq(users.id, dbUser.id))
+        .returning();
+
+      const u = updated[0];
+      res.json({
+        user: {
+          id: `db-usr-${u.id}`,
+          uid: u.uid,
+          fullName: u.fullName,
+          username: u.username,
+          email: u.email,
+          roleId: dbRoleToRoleId(u.role),
+          department: u.department,
+          approvalStatus: u.approvalStatus,
+          requestedRole: u.requestedRole ? dbRoleToRoleId(u.requestedRole) : undefined,
+          active: u.active,
+        },
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر تحديث طلب التسجيل.' });
+    }
+  });
+
+  // Helper to resolve acting actor identity (supports Admin previewing any of the 6 roles while enforcing auth)
+  function resolveActor(req: AuthRequest) {
+    const dbUser = req.dbUser!;
+    const dbRole = dbRoleToRoleId(dbUser.role);
+    const headerRole = req.headers['x-acting-role'] as RoleId | undefined;
+    const headerName = req.headers['x-acting-name']
+      ? decodeURIComponent(String(req.headers['x-acting-name']))
+      : undefined;
+
+    const effectiveRole: RoleId =
+      dbRole === 'sys_admin' && headerRole ? headerRole : dbRole;
+    const effectiveName: string =
+      dbRole === 'sys_admin' && headerName ? headerName : dbUser.fullName;
+
+    return {
+      effectiveRole,
+      effectiveName,
+      department: dbUser.department,
+      uid: dbUser.uid,
+      isAdmin: dbRole === 'sys_admin',
+    };
+  }
+
+  async function ensurePermission(
+    actor: ReturnType<typeof resolveActor>,
+    required: PermissionId[],
+    res: express.Response
+  ): Promise<boolean> {
+    const allowed = await hasRolePermissionDb(actor.effectiveRole, required);
+    if (!allowed) {
+      res.status(403).json({
+        error: 'غير مصرح: لا يملك دورك الوظيفي صلاحية تنفيذ هذا الإجراء.',
+      });
+      return false;
+    }
+    return true;
+  }
+
+  // 2. Full State Bootstrap
+  app.get('/api/state', requireAuth, requireApproved, async (_req, res) => {
+    try {
+      const state = await getFullBootstrapState();
+      res.json(state);
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر تحميل بيانات النظام.' });
+    }
+  });
+
+  // 3. Outbound & Inbound Workflow Mutations
+  app.post('/api/referrals/outbound', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const actor = resolveActor(req);
+      if (!(await ensurePermission(actor, ['create_outbound_referral'], res))) return;
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const outboundType = body.outboundType as OutboundReferralType;
+      const patientEligibility = body.patientEligibility as PatientEligibility;
+      const patientName = String(body.patientName ?? '').trim();
+      const nationalId = String(body.nationalId ?? '').trim();
+      const mrn = String(body.mrn ?? '').trim();
+      const diagnosis = String(body.diagnosis ?? '').trim();
+
+      if (
+        !ALLOWED_OUTBOUND_TYPES.has(outboundType) ||
+        !ALLOWED_ELIGIBILITIES.has(patientEligibility)
+      ) {
+        return res.status(400).json({ error: 'نوع الإحالة أو أهلية المريض غير صالحة.' });
+      }
+      if (!patientName || !nationalId || !mrn || !diagnosis) {
+        return res.status(400).json({
+          error: 'يرجى تعبئة رقم الملف الطبي واسم المريض ورقم الهوية والتشخيص.',
+        });
+      }
+
+      const rawInsurance = body.basicInsurance as Record<string, unknown> | undefined;
+      const basicInsurance =
+        patientEligibility === 'visitor' && rawInsurance
+          ? {
+              providerName: String(rawInsurance.providerName ?? '').trim(),
+              policyNumber: String(rawInsurance.policyNumber ?? '').trim(),
+              expiryDate: String(rawInsurance.expiryDate ?? '').trim(),
+            }
+          : undefined;
+
+      if (
+        patientEligibility === 'visitor' &&
+        (!basicInsurance?.providerName ||
+          !basicInsurance?.policyNumber ||
+          !basicInsurance?.expiryDate)
+      ) {
+        return res.status(400).json({
+          error:
+            'تنبيه إلزامي: المريض غير مؤهل (زائر)، يجب إدخال بيانات التأمين الأساسية قبل الإرسال.',
+        });
+      }
+
+      // Compute routing authoritatively on the server; ignore any client-supplied status or assignment fields
+      const routing = computeOutboundInitialRoutingServer(outboundType, patientEligibility);
+      const rawRefCode = String(body.refCode ?? '').trim();
+      const safeRefCode = /^REF-[A-Za-z0-9_-]{3,24}$/.test(rawRefCode)
+        ? rawRefCode
+        : `REF-${Date.now().toString().slice(-6)}`;
+
+      const gender = ALLOWED_GENDERS.has(body.gender as 'ذكر' | 'أنثى')
+        ? (body.gender as 'ذكر' | 'أنثى')
+        : 'ذكر';
+      const requiredBedCategory = ALLOWED_BED_CATEGORIES.has(
+        body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل'
+      )
+        ? (body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل')
+        : 'عناية';
+
+      const parsedAge = Number(body.age);
+      const safeAge = Number.isFinite(parsedAge) && parsedAge >= 0 && parsedAge <= 130 ? Math.round(parsedAge) : 40;
+
+      const whitelistedPayload = {
+        refCode: safeRefCode,
+        outboundType,
+        patientEligibility,
+        basicInsurance,
+        patientName,
+        nationalId,
+        mrn,
+        age: safeAge,
+        gender,
+        specialty: String(body.specialty ?? '').trim() || 'الطب العام',
+        diagnosis,
+        clinicalSummary: String(body.clinicalSummary ?? '').trim() || diagnosis,
+        vitals: String(body.vitals ?? '').trim() || 'BP 120/80 · HR 80 · SpO2 98%',
+        targetHospital: String(body.targetHospital ?? '').trim() || 'مستشفى الإحالة التخصصي',
+        requiredBedCategory,
+        requiredBedType: String(body.requiredBedType ?? '').trim() || 'العناية المركزة للكبار',
+        status: routing.status,
+        destinationLabel: routing.destinationLabel,
+      };
+
+      const row = await createOutboundReferralDb(
+        whitelistedPayload,
+        actor.effectiveName,
+        actor.effectiveRole
+      );
+      res.json({ ok: true, refCode: row.refCode, status: routing.status });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر إنشاء الإحالة.' });
+    }
+  });
+
+  app.post(
+    '/api/referrals/:refCode/outbound-assign-bed',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['check_and_assign_bed'], res))) return;
+        await assignOutboundBedAndCloseInternalDb(
+          String(req.params.refCode),
+          req.body.bedId,
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر تسكين السرير.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/outbound-no-bed',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (
+          !(await ensurePermission(
+            actor,
+            ['check_and_assign_bed', 'route_to_insurance'],
+            res
+          ))
+        )
+          return;
+        await routeOutboundNoBedDb(
+          String(req.params.refCode),
+          req.body.reason,
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر تحويل المعاملة.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/insurance-coding',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['edit_insurance_coding'], res))) return;
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const drgCode = String(body.drgCode ?? '').trim();
+        const drgDescription = String(body.drgDescription ?? '').trim();
+        const insuranceCode = String(body.insuranceCode ?? '').trim();
+        const insuranceProvider = String(body.insuranceProvider ?? '').trim();
+        const icdCodes = Array.isArray(body.icdCodes)
+          ? body.icdCodes.map((c) => String(c).trim()).filter(Boolean)
+          : [];
+
+        if (!drgCode || !insuranceCode || icdCodes.length === 0) {
+          return res.status(400).json({
+            error: 'يرجى إدخال رمز DRG وكود التأمين ورمز ICD واحد على الأقل.',
+          });
+        }
+        await submitInsuranceCodingDb(
+          String(req.params.refCode),
+          {
+            drgCode,
+            drgDescription,
+            insuranceCode,
+            insuranceProvider,
+            icdCodes,
+          },
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر حفظ بيانات التأمين.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/service-purchase',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['manage_service_purchase'], res))) return;
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const serviceCode = String(body.serviceCode ?? '').trim();
+        const serviceDescription = String(body.serviceDescription ?? '').trim();
+        const medicalJustification = String(body.medicalJustification ?? '').trim();
+        const preferredProvider = String(body.preferredProvider ?? '').trim();
+        const parsedDays = Number(body.estimatedDays);
+        const estimatedDays =
+          Number.isFinite(parsedDays) && parsedDays >= 1 && parsedDays <= 180
+            ? Math.round(parsedDays)
+            : 4;
+
+        if (!serviceCode || !serviceDescription || !medicalJustification) {
+          return res.status(400).json({
+            error: 'يرجى إكمال كود الخدمة ووصفها والمسوغ الطبي.',
+          });
+        }
+
+        await completeServicePurchaseDb(
+          String(req.params.refCode),
+          {
+            isServicePurchase: true,
+            serviceCode,
+            serviceDescription,
+            medicalJustification,
+            preferredProvider,
+            estimatedDays,
+            completedByPhysician: true,
+          },
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر حفظ نموذج شراء الخدمة.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/pull-his',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['pull_his_data'], res))) return;
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        await pullHisDataDb(
+          String(req.params.refCode),
+          {
+            eligibilityVerified: Boolean(body.eligibilityVerified),
+            policyExpiryDate: String(body.policyExpiryDate ?? '').trim() || '2027-06-30',
+            notes: String(body.notes ?? '').trim(),
+          },
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر سحب بيانات HIS.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/issue-ministerial',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['issue_ministerial_number'], res))) return;
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const ministerialNumber = String(body.ministerialNumber ?? '').trim();
+        const targetHospital = String(body.targetHospital ?? '').trim();
+        if (!ministerialNumber) {
+          return res.status(400).json({ error: 'يرجى إدخال الرقم الوزاري الصادر.' });
+        }
+        await issueMinisterialNumberDb(
+          String(req.params.refCode),
+          ministerialNumber,
+          targetHospital,
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر إدخال الرقم الوزاري.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/classify',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['classify_referrals'], res))) return;
+        const classification = req.body?.classification as CaseClassification;
+        if (!ALLOWED_CLASSIFICATIONS.has(classification)) {
+          return res.status(400).json({ error: 'تصنيف الحالة غير صالح.' });
+        }
+        await classifyReferralDb(
+          String(req.params.refCode),
+          classification,
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر تحديث التصنيف.' });
+      }
+    }
+  );
+
+  app.post('/api/referrals/inbound', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const actor = resolveActor(req);
+      if (!(await ensurePermission(actor, ['classify_referrals'], res))) return;
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const patientName = String(body.patientName ?? '').trim();
+      const diagnosis = String(body.diagnosis ?? '').trim();
+      const sourceHospital = String(body.sourceHospital ?? '').trim();
+      if (!patientName || !diagnosis || !sourceHospital) {
+        return res.status(400).json({
+          error: 'يرجى إدخال اسم المريض والمستشفى المرسل والتشخيص.',
+        });
+      }
+
+      const rawRefCode = String(body.refCode ?? '').trim();
+      const safeRefCode = /^REF-[A-Za-z0-9_-]{3,24}$/.test(rawRefCode)
+        ? rawRefCode
+        : `REF-${Date.now().toString().slice(-6)}`;
+      const gender = ALLOWED_GENDERS.has(body.gender as 'ذكر' | 'أنثى')
+        ? (body.gender as 'ذكر' | 'أنثى')
+        : 'ذكر';
+      const requiredBedCategory = ALLOWED_BED_CATEGORIES.has(
+        body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل'
+      )
+        ? (body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل')
+        : 'عناية';
+      const parsedAge = Number(body.age);
+      const safeAge = Number.isFinite(parsedAge) && parsedAge >= 0 && parsedAge <= 130 ? Math.round(parsedAge) : 50;
+
+      const whitelistedInbound = {
+        refCode: safeRefCode,
+        ministerialNumber: String(body.ministerialNumber ?? '').trim(),
+        patientName,
+        nationalId: String(body.nationalId ?? '').trim() || '1065998811',
+        mrn: String(body.mrn ?? '').trim() || `EXT-${Date.now().toString().slice(-5)}`,
+        age: safeAge,
+        gender,
+        sourceHospital,
+        diagnosis,
+        clinicalSummary: String(body.clinicalSummary ?? '').trim() || diagnosis,
+        vitals: String(body.vitals ?? '').trim() || 'BP 120/78 · HR 88 · SpO2 95%',
+        specialty: String(body.specialty ?? '').trim() || 'غير مصنف بعد',
+        requiredBedCategory,
+        requiredBedType: String(body.requiredBedType ?? '').trim() || 'العناية المركزة للكبار',
+        assignedPhysicianId: body.assignedPhysicianId
+          ? String(body.assignedPhysicianId).trim()
+          : undefined,
+        assignedPhysicianName: body.assignedPhysicianName
+          ? String(body.assignedPhysicianName).trim()
+          : undefined,
+      };
+
+      const row = await receiveExternalInboundDb(
+        whitelistedInbound,
+        actor.effectiveName,
+        actor.effectiveRole
+      );
+      res.json({ ok: true, refCode: row.refCode });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر تسجيل الإحالة الواردة.' });
+    }
+  });
+
+  app.post(
+    '/api/referrals/:refCode/inbound-assign',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['classify_referrals'], res))) return;
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const requiredBedCategory = ALLOWED_BED_CATEGORIES.has(
+          body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل'
+        )
+          ? (body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل')
+          : 'عناية';
+
+        await classifyAndAssignInboundDb(
+          String(req.params.refCode),
+          String(body.specialty ?? '').trim(),
+          requiredBedCategory,
+          String(body.requiredBedType ?? '').trim(),
+          String(body.assignedPhysicianId ?? '').trim(),
+          String(body.assignedPhysicianName ?? '').trim(),
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر تعيين الطبيب المختص.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/medical-response',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['respond_inbound_medical'], res))) return;
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const decision = String(body.decision ?? '').trim();
+        if (!ALLOWED_MEDICAL_DECISIONS.has(decision)) {
+          return res.status(400).json({ error: 'قرار الرد الطبي غير صالح.' });
+        }
+        await submitMedicalResponseDb(
+          String(req.params.refCode),
+          {
+            templateId: String(body.templateId ?? '').trim(),
+            templateTitle: String(body.templateTitle ?? '').trim(),
+            decision,
+            clinicalNotes: String(body.clinicalNotes ?? '').trim(),
+          },
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر اعتماد الرد السريري.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/reserve-bed',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['check_and_assign_bed'], res))) return;
+        await reserveBedForInboundDb(
+          String(req.params.refCode),
+          req.body.bedId,
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر حجز السرير.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/inbound-no-bed',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['check_and_assign_bed'], res))) return;
+        await returnInboundNoBedDb(
+          String(req.params.refCode),
+          req.body.reason,
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر إعادة الإحالة.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/inbound-complete-clinical',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['respond_inbound_medical'], res))) return;
+        await completeInboundClinicalProceduresDb(
+          String(req.params.refCode),
+          req.body.notes,
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر إكمال الإجراءات السريرية.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/confirm-bed-placement',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['check_and_assign_bed'], res))) return;
+        await confirmActualBedPlacementDb(
+          String(req.params.refCode),
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر تأكيد التسكين الفعلي.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/close',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['close_referral'], res))) return;
+        await closeReferralDb(
+          String(req.params.refCode),
+          req.body.closureReason,
+          Boolean(req.body.markTransferred),
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر إغلاق الإحالة.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/beds/:bedKey/toggle-maintenance',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!(await ensurePermission(actor, ['check_and_assign_bed'], res))) return;
+        await toggleBedMaintenanceDb(String(req.params.bedKey));
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر تحديث حالة السرير.' });
+      }
+    }
+  );
+
+  // 3b. Ambulance Transfer Dispatch & Outcome Route (النقل الإسعافي)
+  app.post('/api/ambulance-transfers', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const actor = resolveActor(req);
+      if (
+        !(await ensurePermission(
+          actor,
+          [
+            'classify_referrals',
+            'close_referral',
+            'check_and_assign_bed',
+            'create_outbound_referral',
+            'respond_inbound_medical',
+            'manage_system_admin',
+          ],
+          res
+        ))
+      ) {
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const refCode = String(body.refCode ?? '').trim();
+      const transferStatus = String(body.transferStatus ?? 'pending').trim() as AmbulanceTransferStatus;
+      const nonTransferReason = String(body.nonTransferReason ?? '').trim();
+      const ambulanceTeam = String(body.ambulanceTeam ?? '').trim();
+      const driverOrParamedic = String(body.driverOrParamedic ?? '').trim();
+      const dispatchNotes = String(body.dispatchNotes ?? '').trim();
+
+      if (!refCode || !ALLOWED_AMBULANCE_STATUSES.has(transferStatus)) {
+        return res.status(400).json({ error: 'بيانات الإحالة أو حالة النقل الإسعافي غير صالحة.' });
+      }
+
+      if (transferStatus === 'not_transferred' && !nonTransferReason) {
+        return res.status(400).json({
+          error: 'يجب ذكر سبب عدم النقل عند اختيار لم يُنقل.',
+        });
+      }
+
+      const transfer = await upsertAmbulanceTransferDb(
+        {
+          refCode,
+          transferStatus,
+          nonTransferReason: nonTransferReason || undefined,
+          ambulanceTeam: ambulanceTeam || undefined,
+          driverOrParamedic: driverOrParamedic || undefined,
+          dispatchNotes: dispatchNotes || undefined,
+        },
+        actor.effectiveName,
+        actor.effectiveRole
+      );
+      res.json({ ok: true, transfer });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر حفظ سجل النقل الإسعافي.' });
+    }
+  });
+
+  // 4. Restricted Chats, Medical Attachments & Real-Time Notifications
+  app.get(
+    '/api/referrals/:refCode/communications',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        const result = await getReferralMessagesAndAttachmentsDb(
+          String(req.params.refCode),
+          actor.effectiveRole,
+          actor.effectiveName,
+          actor.department
+        );
+        res.json(result);
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر جلب المحادثات والمرفقات.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/messages',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        const messageText = String(req.body.messageText ?? '').trim();
+        if (!messageText) {
+          return res.status(400).json({ error: 'لا يمكن إرسال رسالة فارغة.' });
+        }
+        const msg = await postReferralMessageDb(
+          String(req.params.refCode),
+          actor.uid,
+          actor.effectiveName,
+          actor.effectiveRole,
+          actor.department,
+          messageText
+        );
+        res.json({ message: msg });
+      } catch (error: any) {
+        res.status(403).json({ error: error?.message || 'غير مصرح بإرسال رسالة في هذه القناة.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/referrals/:refCode/attachments',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        const refCode = String(req.params.refCode);
+        const allowed = await checkReferralAccessDb(
+          refCode,
+          actor.effectiveRole,
+          actor.effectiveName,
+          actor.department
+        );
+        if (!allowed) {
+          return res.status(403).json({
+            error: 'غير مصرح برفع مرفقات لهذه الإحالة لكونها مقيدة بأطرافها فقط.',
+          });
+        }
+
+        const { fileName, mimeType, fileDataBase64 } = req.body ?? {};
+        if (!fileName || !mimeType || !fileDataBase64) {
+          return res.status(400).json({ error: 'بيانات المرفق غير مكتملة.' });
+        }
+        if (!ALLOWED_MIME_TYPES.has(String(mimeType).toLowerCase())) {
+          return res.status(400).json({
+            error: 'نوع الملف غير مدعوم. يُسمح بملفات PDF والصور الطبية فقط.',
+          });
+        }
+        const decodedBuffer = Buffer.from(String(fileDataBase64), 'base64');
+        if (decodedBuffer.length === 0 || decodedBuffer.length > 5 * 1024 * 1024) {
+          return res.status(400).json({ error: 'الحد الأقصى لحجم المرفق 5 ميجابايت.' });
+        }
+
+        const item = await addReferralAttachmentDb(
+          refCode,
+          {
+            fileName: String(fileName),
+            mimeType: String(mimeType),
+            fileSizeBytes: decodedBuffer.length,
+            fileDataBase64: String(fileDataBase64),
+          },
+          actor.effectiveName,
+          actor.effectiveRole
+        );
+        res.json({ attachment: item });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر رفع المرفق الطبي.' });
+      }
+    }
+  );
+
+  app.get('/api/attachments/:id/download', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const actor = resolveActor(req);
+      const id = Number(req.params.id);
+      const record = await getAttachmentWithReferralDb(id);
+      if (!record) return res.status(404).json({ error: 'المرفق غير موجود.' });
+
+      if (
+        record.referral &&
+        !canAccessReferralChat(
+          record.referral,
+          actor.effectiveRole,
+          actor.effectiveName,
+          actor.department
+        )
+      ) {
+        return res.status(403).json({
+          error: 'غير مصرح بتنزيل هذا المرفق الطبي.',
+        });
+      }
+
+      const att = record.attachment;
+      const buffer = Buffer.from(att.fileDataBase64, 'base64');
+      res.setHeader('Content-Type', att.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename*=UTF-8''${encodeURIComponent(att.fileName)}`
+      );
+      res.send(buffer);
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر تنزيل المرفق.' });
+    }
+  });
+
+  app.post(
+    '/api/notifications/mark-read',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        const requestedRole = req.body?.targetRole as RoleId | undefined;
+        const role =
+          actor.isAdmin && requestedRole ? requestedRole : actor.effectiveRole;
+        await markNotificationsReadDb(role);
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر تحديث الإشعارات.' });
+      }
+    }
+  );
+
+  // 5. System Admin Routes (Protected by admin role check)
+  app.post('/api/admin/permissions', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const actor = resolveActor(req);
+      if (!actor.isAdmin) {
+        return res.status(403).json({ error: 'هذا الإجراء متاح لمدير النظام فقط.' });
+      }
+      const roleId = req.body?.roleId as RoleId;
+      if (!ALLOWED_ROLE_IDS.has(roleId) || !Array.isArray(req.body?.permissions)) {
+        return res.status(400).json({ error: 'بيانات الدور أو الصلاحيات غير صالحة.' });
+      }
+      const permissions = req.body.permissions
+        .map((p: unknown) => String(p).trim())
+        .filter(Boolean) as PermissionId[];
+      await updateRolePermissionDb(roleId, permissions, actor.effectiveName);
+      res.json({ ok: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر تحديث الصلاحيات.' });
+    }
+  });
+
+  app.post('/api/admin/users', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const actor = resolveActor(req);
+      if (!actor.isAdmin) {
+        return res.status(403).json({ error: 'هذا الإجراء متاح لمدير النظام فقط.' });
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const fullName = String(body.fullName ?? '').trim();
+      const username = String(body.username ?? '').trim();
+      const email = String(body.email ?? '').trim().toLowerCase();
+      const department = String(body.department ?? '').trim() || 'القسم الطبي';
+      const roleId = body.roleId as RoleId;
+
+      if (!fullName || !username || !email || !ALLOWED_ROLE_IDS.has(roleId)) {
+        return res.status(400).json({ error: 'بيانات المستخدم غير مكتملة أو الدور غير صالح.' });
+      }
+
+      await addUserAccountDb(
+        {
+          fullName,
+          username,
+          email,
+          roleId,
+          department,
+          active: typeof body.active === 'boolean' ? body.active : true,
+        },
+        actor.effectiveName
+      );
+      res.json({ ok: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر إضافة المستخدم.' });
+    }
+  });
+
+  app.patch('/api/admin/users/:id', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const actor = resolveActor(req);
+      if (!actor.isAdmin) {
+        return res.status(403).json({ error: 'هذا الإجراء متاح لمدير النظام فقط.' });
+      }
+      const rawId = String(req.params.id).replace('db-usr-', '');
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const updates: { roleId?: RoleId; active?: boolean } = {};
+      if (body.roleId !== undefined) {
+        if (!ALLOWED_ROLE_IDS.has(body.roleId as RoleId)) {
+          return res.status(400).json({ error: 'الدور الوظيفي غير صالح.' });
+        }
+        updates.roleId = body.roleId as RoleId;
+      }
+      if (typeof body.active === 'boolean') {
+        updates.active = body.active;
+      }
+      await updateUserAccountDb(Number(rawId), updates, actor.effectiveName);
+      res.json({ ok: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر تحديث المستخدم.' });
+    }
+  });
+
+  app.post(
+    '/api/admin/registrations/:id/decision',
+    requireAuth,
+    requireApproved,
+    async (req: AuthRequest, res) => {
+      try {
+        const actor = resolveActor(req);
+        if (!actor.isAdmin) {
+          return res.status(403).json({ error: 'هذا الإجراء متاح لمدير النظام فقط.' });
+        }
+        const rawId = String(req.params.id).replace('db-usr-', '');
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const decision = body.decision as 'approved' | 'rejected';
+        const roleId = body.roleId as RoleId;
+        const department = String(body.department ?? '').trim() || 'القسم الطبي';
+        if (
+          (decision !== 'approved' && decision !== 'rejected') ||
+          !ALLOWED_ROLE_IDS.has(roleId)
+        ) {
+          return res.status(400).json({ error: 'بيانات القرار أو الدور غير صالحة.' });
+        }
+        await approveOrRejectUserDb(
+          Number(rawId),
+          decision,
+          roleId,
+          department,
+          actor.effectiveName
+        );
+        res.json({ ok: true });
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'تعذر البت في طلب التسجيل.' });
+      }
+    }
+  );
+
+  app.put('/api/admin/settings', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const actor = resolveActor(req);
+      if (!actor.isAdmin) {
+        return res.status(403).json({ error: 'هذا الإجراء متاح لمدير النظام فقط.' });
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const whitelistedSettings = {
+        hospitalName: String(body.hospitalName ?? '').trim() || 'مستشفانا (المركز الرئيسي)',
+        hisEndpointUrl: String(body.hisEndpointUrl ?? '').trim(),
+        hisAutoSync: Boolean(body.hisAutoSync),
+        ministerialPrefix: String(body.ministerialPrefix ?? '').trim() || 'MOH-2026',
+        lifeSavingSlaMinutes: Math.max(1, Number(body.lifeSavingSlaMinutes) || 15),
+        emergencySlaMinutes: Math.max(1, Number(body.emergencySlaMinutes) || 30),
+        bedHoldMinutes: Math.max(5, Number(body.bedHoldMinutes) || 120),
+        strictInsuranceLock: Boolean(body.strictInsuranceLock),
+      };
+      await updateSettingsDb(whitelistedSettings, actor.effectiveName);
+      res.json({ ok: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'تعذر حفظ الإعدادات.' });
+    }
+  });
+
+  // Mount Vite in dev, or static dist in production
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Server failed to start:', err);
+  process.exit(1);
+});
