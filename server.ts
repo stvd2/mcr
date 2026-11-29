@@ -141,6 +141,10 @@ export async function createApp() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '10mb' }));
 
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({ ok: true });
+  });
+
   // 1. Auth Session & Pending Registration Endpoints
   app.get('/api/auth/session', requireAuth, async (req: AuthRequest, res) => {
     try {
