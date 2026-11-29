@@ -2,7 +2,6 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { eq } from 'drizzle-orm';
-import { createServer as createViteServer } from 'vite';
 import { AuthRequest, requireApproved, requireAuth } from './src/middleware/auth.ts';
 import { db } from './src/db/index.ts';
 import { users } from './src/db/schema.ts';
@@ -1175,6 +1174,7 @@ export async function createApp() {
 
   // Mount Vite in dev, or static dist in production
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
