@@ -45,7 +45,7 @@ npm run start
 
 ### 4. الرفع على مستودع GitHub
 ```bash
-git remote add origin https://github.com/stvd2/main.git
+git remote set-url origin https://github.com/stvd2/mcr.git
 git branch -M main
 git push -u origin main
 ```
