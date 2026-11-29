@@ -4,6 +4,7 @@ export type RoleId =
   | 'physician'
   | 'bed_manager'
   | 'insurance'
+  | 'ambulance_manager'
   | 'sys_admin';
 
 export type PermissionId =
@@ -20,6 +21,8 @@ export type PermissionId =
   | 'check_and_assign_bed'
   | 'route_to_insurance'
   | 'edit_insurance_coding'
+  | 'view_ambulance_transport'
+  | 'manage_ambulance_transfers'
   | 'manage_system_admin';
 
 export interface RoleDefinition {
@@ -253,7 +256,8 @@ export type DbRoleName =
   | 'coordinator'
   | 'doctor'
   | 'beds'
-  | 'insurance';
+  | 'insurance'
+  | 'ambulance_manager';
 
 export function roleIdToDbRole(roleId: RoleId): DbRoleName {
   switch (roleId) {
@@ -279,6 +283,7 @@ export function dbRoleToRoleId(dbRole: string): RoleId {
     case 'medical_director':
     case 'coordinator':
     case 'insurance':
+    case 'ambulance_manager':
       return dbRole;
     default:
       return 'physician';

@@ -17,6 +17,7 @@ import {
 import { isReferralAcceptedForAmbulance, useApp } from '../context/AppContext';
 import { ReferralCase, RoleId } from '../types/rbac';
 import { ReferralDetailDrawer } from './shared/ReferralDetailDrawer';
+import { PERMISSION_DEFINITIONS } from '../data/mockData';
 
 export type WorkspaceRoute =
   | 'director_dashboard'
@@ -38,6 +39,7 @@ const ROLE_ORDER: RoleId[] = [
   'coordinator',
   'physician',
   'bed_manager',
+  'ambulance_manager',
   'insurance',
   'sys_admin',
 ];
@@ -105,6 +107,7 @@ export const Layout: React.FC<LayoutProps> = ({
         label: 'النقل الإسعافي',
         icon: Ambulance,
         visible:
+          hasPermission('view_ambulance_transport') ||
           hasPermission('view_outbound_referrals') ||
           hasPermission('view_inbound_referrals') ||
           hasPermission('close_referral'),
@@ -172,6 +175,7 @@ export const Layout: React.FC<LayoutProps> = ({
   };
 
   const handleOpenNotificationRef = (refCode: string) => {
+    if (activeRole.id === 'ambulance_manager') return;
     const found = state.referrals.find((r) => r.id === refCode);
     if (found) {
       setNotifReferral(found);
@@ -513,7 +517,7 @@ export const Layout: React.FC<LayoutProps> = ({
             <span>{activeRole.shortDescAr}</span>
           </div>
           <div className="font-mono tabular-nums text-slate-500 whitespace-nowrap">
-            الصلاحيات المفعّلة: {activeRole.permissions.length} / 14
+            الصلاحيات المفعّلة: {activeRole.permissions.length} / {PERMISSION_DEFINITIONS.length}
           </div>
         </div>
 

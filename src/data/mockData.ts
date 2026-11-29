@@ -91,6 +91,18 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     descriptionAr: 'تسجيل DRG وأكواد التأمين وICD وإعادة المعاملة للطبيب.',
   },
   {
+    id: 'view_ambulance_transport',
+    labelAr: 'الوصول إلى الإحالات المقبولة للنقل الإسعافي',
+    categoryAr: 'النقل الإسعافي',
+    descriptionAr: 'عرض الإحالات المقبولة وسجلات النقل المرتبطة بها فقط.',
+  },
+  {
+    id: 'manage_ambulance_transfers',
+    labelAr: 'تسجيل وتحديث بيانات النقل الإسعافي',
+    categoryAr: 'النقل الإسعافي',
+    descriptionAr: 'تحديث حالة النقل والفرقة أو المركبة والمسعف والملاحظات للإحالات المقبولة.',
+  },
+  {
     id: 'manage_system_admin',
     labelAr: 'إدارة الحسابات والصلاحيات والإعدادات التقنية',
     categoryAr: 'إدارة النظام',
@@ -149,6 +161,13 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
       'route_to_insurance',
     ],
   },
+  ambulance_manager: {
+    id: 'ambulance_manager',
+    nameAr: 'إدارة النقل الإسعافي',
+    shortDescAr: 'مساحة مستقلة لمتابعة الإحالات المقبولة اللازمة للتنفيذ وتسجيل وتحديث بيانات النقل فقط.',
+    defaultRoute: 'ambulance_transport',
+    permissions: ['view_ambulance_transport', 'manage_ambulance_transfers'],
+  },
   insurance: {
     id: 'insurance',
     nameAr: 'التأمين',
@@ -175,6 +194,8 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
       'check_and_assign_bed',
       'route_to_insurance',
       'edit_insurance_coding',
+      'view_ambulance_transport',
+      'manage_ambulance_transfers',
       'manage_system_admin',
     ],
   },

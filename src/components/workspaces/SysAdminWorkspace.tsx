@@ -22,6 +22,7 @@ const ROLE_ORDER: RoleId[] = [
   'coordinator',
   'physician',
   'bed_manager',
+  'ambulance_manager',
   'insurance',
   'sys_admin',
 ];

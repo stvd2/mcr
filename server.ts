@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { AuthRequest, requireApproved, requireAuth } from './src/middleware/auth.ts';
 import { db } from './src/db/index.ts';
 import { users } from './src/db/schema.ts';
+import { isReferralAcceptedForAmbulance } from './src/utils/ambulance.ts';
 import {
   addReferralAttachmentDb,
   addUserAccountDb,
@@ -87,6 +88,7 @@ const ALLOWED_ROLE_IDS = new Set<RoleId>([
   'physician',
   'bed_manager',
   'insurance',
+  'ambulance_manager',
   'sys_admin',
 ]);
 
@@ -218,7 +220,7 @@ export async function createApp() {
     }
   });
 
-  // Helper to resolve acting actor identity (supports Admin previewing any of the 6 roles while enforcing auth)
+  // Helper to resolve acting actor identity (supports Admin previewing any of the 7 roles while enforcing auth)
   function resolveActor(req: AuthRequest) {
     const dbUser = req.dbUser!;
     const dbRole = dbRoleToRoleId(dbUser.role);
@@ -257,9 +259,79 @@ export async function createApp() {
   }
 
   // 2. Full State Bootstrap
-  app.get('/api/state', requireAuth, requireApproved, async (_req, res) => {
+  app.get('/api/state', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
       const state = await getFullBootstrapState();
+      if (dbRoleToRoleId(req.dbUser!.role) === 'ambulance_manager') {
+        const transportReferrals = state.referrals
+          .filter(isReferralAcceptedForAmbulance)
+          .map((referral) => ({
+            id: referral.id,
+            direction: referral.direction,
+            patientName: referral.patientName,
+            mrn: referral.mrn,
+            age: referral.age,
+            gender: referral.gender,
+            ministerialNumber: referral.ministerialNumber,
+            diagnosis: referral.diagnosis,
+            clinicalSummary: referral.clinicalSummary,
+            vitals: referral.vitals,
+            sourceHospital: referral.sourceHospital,
+            targetHospital: referral.targetHospital,
+            status: referral.status,
+            medicalResponse: referral.medicalResponse
+              ? { decision: referral.medicalResponse.decision }
+              : undefined,
+          }));
+        const eligibleRefCodes = new Set(transportReferrals.map((referral) => referral.id));
+        const historicalTransfers = state.ambulanceTransfers.filter(
+          (transfer) =>
+            transfer.transferStatus === 'transferred' &&
+            !eligibleRefCodes.has(transfer.referralRefCode)
+        );
+        const historicalRefCodes = new Set(
+          historicalTransfers.map((transfer) => transfer.referralRefCode)
+        );
+        const historicalReferrals = state.referrals
+          .filter((referral) => historicalRefCodes.has(referral.id))
+          .map((referral) => ({
+            id: referral.id,
+            direction: referral.direction,
+            patientName: referral.patientName,
+            sourceHospital: referral.sourceHospital,
+            targetHospital: referral.targetHospital,
+            status: referral.status,
+            diagnosis: '',
+          }));
+
+        return res.json({
+          roles: { ambulance_manager: state.roles.ambulance_manager },
+          users: state.users.filter((user) => user.uid === req.dbUser!.uid),
+          referrals: [...transportReferrals, ...historicalReferrals],
+          beds: [],
+          settings: {
+            hospitalName: '',
+            hisEndpointUrl: '',
+            hisAutoSync: false,
+            ministerialPrefix: '',
+            lifeSavingSlaMinutes: 0,
+            emergencySlaMinutes: 0,
+            bedHoldMinutes: 0,
+            strictInsuranceLock: false,
+          },
+          auditLogs: [],
+          departments: [],
+          hospitals: [],
+          notifications: state.notifications.filter(
+            (notification) => notification.targetRole === 'ambulance_manager'
+          ),
+          ambulanceTransfers: state.ambulanceTransfers.filter(
+            (transfer) =>
+              eligibleRefCodes.has(transfer.referralRefCode) ||
+              historicalRefCodes.has(transfer.referralRefCode)
+          ),
+        });
+      }
       res.json(state);
     } catch (error: any) {
       res.status(500).json({ error: error?.message || 'تعذر تحميل بيانات النظام.' });
@@ -836,6 +908,7 @@ export async function createApp() {
         !(await ensurePermission(
           actor,
           [
+            'manage_ambulance_transfers',
             'classify_referrals',
             'close_referral',
             'check_and_assign_bed',
@@ -872,9 +945,9 @@ export async function createApp() {
           refCode,
           transferStatus,
           nonTransferReason: nonTransferReason || undefined,
-          ambulanceTeam: ambulanceTeam || undefined,
-          driverOrParamedic: driverOrParamedic || undefined,
-          dispatchNotes: dispatchNotes || undefined,
+          ambulanceTeam,
+          driverOrParamedic,
+          dispatchNotes,
         },
         actor.effectiveName,
         actor.effectiveRole

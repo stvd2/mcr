@@ -60,7 +60,8 @@ const WorkspaceRouter: React.FC = () => {
           <UnauthorizedNotice />
         );
       case 'ambulance_transport':
-        return hasPermission('view_outbound_referrals') ||
+        return hasPermission('view_ambulance_transport') ||
+          hasPermission('view_outbound_referrals') ||
           hasPermission('view_inbound_referrals') ||
           hasPermission('close_referral') ? (
           <AmbulanceWorkspace />

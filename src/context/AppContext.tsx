@@ -56,27 +56,7 @@ import {
   SystemSettings,
 } from '../types/rbac';
 
-export function isReferralAcceptedForAmbulance(ref: ReferralCase): boolean {
-  if (ref.direction === 'inbound') {
-    if (
-      ref.status === 'no_bed_return_coordinator' ||
-      ref.status === 'declined_medical' ||
-      ref.status === 'returned_to_coordinator_inbound'
-    ) {
-      return false;
-    }
-    return (
-      ref.medicalResponse?.decision === 'accepted' ||
-      ref.medicalResponse?.decision === 'accepted_with_notes' ||
-      ref.status === 'awaiting_bed_reservation' ||
-      ref.status === 'bed_reserved_for_physician' ||
-      ref.status === 'awaiting_bed_confirmation' ||
-      ref.status === 'awaiting_patient_arrival' ||
-      ref.status === 'transferred'
-    );
-  }
-  return ref.status === 'pending_receiving_hospital' || ref.status === 'transferred';
-}
+export { isReferralAcceptedForAmbulance } from '../utils/ambulance';
 
 export type AuthStatus =
   | 'loading'
@@ -330,16 +310,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const firebaseUserRef = useRef<FirebaseUser | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const authSessionGenerationRef = useRef(0);
   const activeActorRef = useRef<{ roleId: RoleId; fullName: string }>({
     roleId: 'sys_admin',
     fullName: 'مدير النظام',
   });
 
   const activeUser: ExtendedUserAccount =
-    state.users.find((u) => u.id === state.activeUserId) ??
-    authUser ??
-    state.users[0];
-  const activeRole = state.roles[activeUser.roleId] ?? DEFAULT_ROLES.physician;
+    authUser && authUser.roleId !== 'sys_admin'
+      ? authUser
+      : state.users.find((u) => u.id === state.activeUserId) ?? authUser ?? state.users[0];
+  const activeRole =
+    state.roles[activeUser.roleId] ?? DEFAULT_ROLES[activeUser.roleId] ?? DEFAULT_ROLES.physician;
   const canSwitchRoles = authUser?.roleId === 'sys_admin';
 
   useEffect(() => {
@@ -376,6 +358,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshStateFromServer = useCallback(async () => {
     if (!firebaseUserRef.current && !tokenRef.current) return;
+    const sessionGeneration = authSessionGenerationRef.current;
     try {
       const headers = await getFreshHeaders();
       const res = await fetch('/api/state', { headers });
@@ -392,6 +375,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         notifications: SystemNotification[];
         ambulanceTransfers?: AmbulanceTransferRecord[];
       };
+      if (sessionGeneration !== authSessionGenerationRef.current) return;
       setState((prev) => {
         const keepCurrentUser =
           authUser?.roleId === 'sys_admin' &&
@@ -442,6 +426,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Sync Firebase Auth & Session state stably
   const syncSessionWithBackend = useCallback(async (fbUser: FirebaseUser | null) => {
+    const sessionGeneration = ++authSessionGenerationRef.current;
     firebaseUserRef.current = fbUser;
     if (!fbUser) {
       tokenRef.current = null;
@@ -452,10 +437,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       const token = await fbUser.getIdToken();
+      if (sessionGeneration !== authSessionGenerationRef.current) return;
       tokenRef.current = token;
       const res = await fetch('/api/auth/session', {
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (sessionGeneration !== authSessionGenerationRef.current) return;
 
       if (!res.ok) {
         setAuthStatus('unauthenticated');
@@ -475,12 +462,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAuthStatus('inactive');
       } else {
         setAuthStatus('approved');
-        setState((prev) => ({
-          ...prev,
-          activeUserId: data.user.id,
-        }));
+        setState((prev) => {
+          if (data.user.roleId !== 'ambulance_manager') {
+            return { ...prev, activeUserId: data.user.id };
+          }
+          return {
+            ...prev,
+            activeUserId: data.user.id,
+            users: [data.user],
+            referrals: [],
+            beds: [],
+            settings: {
+              hospitalName: '',
+              hisEndpointUrl: '',
+              hisAutoSync: false,
+              ministerialPrefix: '',
+              lifeSavingSlaMinutes: 0,
+              emergencySlaMinutes: 0,
+              bedHoldMinutes: 0,
+              strictInsuranceLock: false,
+            },
+            auditLogs: [],
+            departments: [],
+            hospitals: [],
+            notifications: [],
+            ambulanceTransfers: [],
+          };
+        });
       }
     } catch {
+      if (sessionGeneration !== authSessionGenerationRef.current) return;
       setAuthStatus('unauthenticated');
       setAuthError('حدث خطأ مؤقت أثناء التحقق من الجلسة. يرجى المحاولة مرة أخرى.');
     }

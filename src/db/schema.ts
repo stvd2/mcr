@@ -9,14 +9,14 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core';
 
-// 1. Users (supporting all 6 roles: admin, medical_director, coordinator, doctor, beds, insurance + registration approval status)
+// 1. Users (supporting admin, medical_director, coordinator, doctor, beds, insurance, ambulance_manager + registration approval status)
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
   uid: text('uid').notNull().unique(),
   fullName: text('full_name').notNull(),
   username: text('username').notNull(),
   email: text('email').notNull().unique(),
-  role: text('role').notNull().default('doctor'), // 'admin' | 'medical_director' | 'coordinator' | 'doctor' | 'beds' | 'insurance'
+  role: text('role').notNull().default('doctor'), // 'admin' | 'medical_director' | 'coordinator' | 'doctor' | 'beds' | 'insurance' | 'ambulance_manager'
   department: text('department').notNull().default('القسم الطبي'),
   requestedRole: text('requested_role'),
   approvalStatus: text('approval_status').notNull().default('approved'), // 'approved' | 'pending' | 'rejected'

@@ -26,6 +26,7 @@ import {
   INITIAL_SETTINGS,
   INITIAL_USERS,
 } from '../data/mockData.ts';
+import { isReferralAcceptedForAmbulance } from '../utils/ambulance.ts';
 import {
   AmbulanceTransferRecord,
   AmbulanceTransferStatus,
@@ -2100,97 +2101,172 @@ export async function upsertAmbulanceTransferDb(
 ): Promise<AmbulanceTransferRecord> {
   try {
     const t = nowTimeStr();
-    const refRow = await getReferralRowByCode(payload.refCode);
-    if (!refRow) throw new Error('الإحالة غير موجودة.');
-
     if (payload.transferStatus === 'not_transferred' && !payload.nonTransferReason?.trim()) {
       throw new Error('يجب ذكر سبب عدم النقل عند اختيار لم يُنقل.');
     }
 
-    const existingRows = await db
-      .select()
-      .from(ambulanceTransfers)
-      .where(eq(ambulanceTransfers.referralId, refRow.id))
-      .limit(1);
-
-    const existing = existingRows[0];
     const cleanReason =
       payload.transferStatus === 'not_transferred'
         ? payload.nonTransferReason?.trim() ?? null
         : null;
+    const saved = await db.transaction(async (tx) => {
+      // Serialize changes for a referral so concurrent completion requests cannot duplicate alerts.
+      const referralRows = await tx
+        .select()
+        .from(referrals)
+        .where(eq(referrals.refCode, payload.refCode))
+        .limit(1)
+        .for('update');
+      const refRow = referralRows[0];
+      if (!refRow) throw new Error('الإحالة غير موجودة.');
+      if (refRow.status === 'closed' || refRow.status === 'closed_internal') {
+        throw new Error('لا يمكن تعديل سجل النقل بعد إغلاق الإحالة.');
+      }
 
-    const savedRows = await db
-      .insert(ambulanceTransfers)
-      .values({
-        referralId: refRow.id,
-        referralRefCode: refRow.refCode,
-        transferStatus: payload.transferStatus,
-        nonTransferReason: cleanReason,
-        ambulanceTeam: payload.ambulanceTeam?.trim() || null,
-        driverOrParamedic: payload.driverOrParamedic?.trim() || null,
-        dispatchNotes: payload.dispatchNotes?.trim() || null,
-        dispatchedBy: existing?.dispatchedBy ?? actorName,
-        dispatchedAtText: existing?.dispatchedAtText ?? t,
-        updatedBy: actorName,
-        updatedAtText: t,
-      })
-      .onConflictDoUpdate({
-        target: ambulanceTransfers.referralId,
-        set: {
+      if (actorRole === 'ambulance_manager') {
+        let medicalDecision: string | undefined;
+        if (refRow.direction === 'in') {
+          const responseRows = await tx
+            .select({ decision: medicalResponses.decision })
+            .from(medicalResponses)
+            .where(eq(medicalResponses.referralId, refRow.id))
+            .orderBy(desc(medicalResponses.id))
+            .limit(1);
+          medicalDecision = responseRows[0]?.decision ?? undefined;
+        }
+        const accepted = isReferralAcceptedForAmbulance({
+          direction: refRow.direction === 'out' ? 'outbound' : 'inbound',
+          status: refRow.status as ReferralStatus,
+          medicalResponse: medicalDecision
+            ? ({ decision: medicalDecision } as MedicalResponseDetails)
+            : undefined,
+        });
+        if (!accepted) throw new Error('لا يمكن إدارة النقل إلا لإحالة مقبولة وغير مغلقة.');
+      }
+
+      const existingRows = await tx
+        .select()
+        .from(ambulanceTransfers)
+        .where(eq(ambulanceTransfers.referralId, refRow.id))
+        .limit(1);
+      const existing = existingRows[0];
+      const savedRows = await tx
+        .insert(ambulanceTransfers)
+        .values({
+          referralId: refRow.id,
+          referralRefCode: refRow.refCode,
           transferStatus: payload.transferStatus,
           nonTransferReason: cleanReason,
-          ambulanceTeam: payload.ambulanceTeam?.trim() || existing?.ambulanceTeam || null,
-          driverOrParamedic:
-            payload.driverOrParamedic?.trim() || existing?.driverOrParamedic || null,
-          dispatchNotes: payload.dispatchNotes?.trim() || existing?.dispatchNotes || null,
+          ambulanceTeam: payload.ambulanceTeam?.trim() || null,
+          driverOrParamedic: payload.driverOrParamedic?.trim() || null,
+          dispatchNotes: payload.dispatchNotes?.trim() || null,
+          dispatchedBy: existing?.dispatchedBy ?? actorName,
+          dispatchedAtText: existing?.dispatchedAtText ?? t,
           updatedBy: actorName,
           updatedAtText: t,
-        },
-      })
-      .returning();
-
-    const saved = savedRows[0];
-
-    if (
-      payload.transferStatus === 'transferred' &&
-      refRow.direction === 'out' &&
-      refRow.status === 'pending_receiving_hospital'
-    ) {
-      await db
-        .update(referrals)
-        .set({
-          status: 'transferred',
-          updatedAtText: `2026-11-29 ${t}`,
         })
-        .where(eq(referrals.id, refRow.id));
-    }
+        .onConflictDoUpdate({
+          target: ambulanceTransfers.referralId,
+          set: {
+            transferStatus: payload.transferStatus,
+            nonTransferReason: cleanReason,
+            ambulanceTeam:
+              payload.ambulanceTeam !== undefined
+                ? payload.ambulanceTeam.trim() || null
+                : existing?.ambulanceTeam ?? null,
+            driverOrParamedic:
+              payload.driverOrParamedic !== undefined
+                ? payload.driverOrParamedic.trim() || null
+                : existing?.driverOrParamedic ?? null,
+            dispatchNotes:
+              payload.dispatchNotes !== undefined
+                ? payload.dispatchNotes.trim() || null
+                : existing?.dispatchNotes ?? null,
+            updatedBy: actorName,
+            updatedAtText: t,
+          },
+        })
+        .returning();
+      const savedRow = savedRows[0];
+      if (!savedRow) throw new Error('تعذر حفظ سجل النقل الإسعافي.');
 
-    const actionText =
-      payload.transferStatus === 'transferred'
-        ? `النقل الإسعافي: تم النقل بنجاح${
-            saved.ambulanceTeam ? ` (${saved.ambulanceTeam})` : ''
-          }`
-        : payload.transferStatus === 'not_transferred'
-        ? `النقل الإسعافي: لم يُنقل — السبب: ${cleanReason}`
-        : `إضافة الإحالة المقبولة لقائمة النقل الإسعافي (بانتظار تنفيذ النقل)`;
+      if (
+        payload.transferStatus === 'transferred' &&
+        refRow.direction === 'out' &&
+        refRow.status === 'pending_receiving_hospital'
+      ) {
+        await tx
+          .update(referrals)
+          .set({
+            status: 'transferred',
+            updatedAtText: `${new Date().toISOString().slice(0, 10)} ${t}`,
+          })
+          .where(eq(referrals.id, refRow.id));
+      }
 
-    await recordEventAndAudit(
-      refRow.id,
-      refRow.refCode,
-      actorName,
-      actorRole,
-      actionText,
-      saved.dispatchNotes ?? undefined
-    );
+      const actionText =
+        payload.transferStatus === 'transferred'
+          ? `النقل الإسعافي: تم النقل بنجاح${
+              savedRow.ambulanceTeam ? ` (${savedRow.ambulanceTeam})` : ''
+            }`
+          : payload.transferStatus === 'not_transferred'
+            ? `النقل الإسعافي: لم يُنقل — السبب: ${cleanReason}`
+            : 'إضافة الإحالة المقبولة لقائمة النقل الإسعافي (بانتظار تنفيذ النقل)';
+      await tx.insert(referralEvents).values({
+        referralId: refRow.id,
+        eventKey: `tl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        timestampText: t,
+        actorName,
+        actorRole,
+        action: actionText,
+        details: savedRow.dispatchNotes ?? null,
+      });
+      await tx.insert(auditLogs).values({
+        logKey: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        timestampText: t,
+        userId: actorName,
+        userName: actorName,
+        roleId: actorRole,
+        action: actionText,
+        targetId: refRow.refCode,
+      });
 
-    if (payload.transferStatus === 'not_transferred') {
-      await createNotification(
-        'coordinator',
-        refRow.refCode,
-        'تعذر النقل الإسعافي لإحالة مقبولة',
-        `الحالة ${refRow.refCode} (${refRow.patientName}): لم يُنقل — السبب: ${cleanReason}`
-      );
-    }
+      if (
+        payload.transferStatus === 'not_transferred' &&
+        existing?.transferStatus !== 'not_transferred'
+      ) {
+        await tx.insert(notifications).values({
+          targetRole: 'coordinator',
+          referralRefCode: refRow.refCode,
+          title: 'تعذر النقل الإسعافي لإحالة مقبولة',
+          message: `الحالة ${refRow.refCode} (${refRow.patientName}): لم يُنقل — السبب: ${cleanReason}`,
+          isRead: false,
+          createdAtText: t,
+        });
+      }
+
+      if (
+        payload.transferStatus === 'transferred' &&
+        existing?.transferStatus !== 'transferred'
+      ) {
+        const completionMessage = `تم تسجيل اكتمال النقل الإسعافي للإحالة ${refRow.refCode}${
+          savedRow.ambulanceTeam ? ` (${savedRow.ambulanceTeam})` : ''
+        }؛ يرجى الاطلاع على سجل الإحالة.`;
+        await tx.insert(notifications).values(
+          (['coordinator', 'physician', 'medical_director'] as RoleId[]).map(
+            (targetRole) => ({
+              targetRole,
+              referralRefCode: refRow.refCode,
+              title: 'تم النقل الإسعافي',
+              message: completionMessage,
+              isRead: false,
+              createdAtText: t,
+            })
+          )
+        );
+      }
+      return savedRow;
+    });
 
     return {
       id: saved.id,
@@ -2213,4 +2289,3 @@ export async function upsertAmbulanceTransferDb(
     );
   }
 }
-

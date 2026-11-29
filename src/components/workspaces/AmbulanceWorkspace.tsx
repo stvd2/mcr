@@ -49,9 +49,10 @@ const TRANSFER_STATUS_META: Record<
 };
 
 export const AmbulanceWorkspace: React.FC = () => {
-  const { state, hasPermission, saveAmbulanceTransfer } = useApp();
+  const { state, activeRole, hasPermission, saveAmbulanceTransfer } = useApp();
 
   const canEditAmbulance =
+    hasPermission('manage_ambulance_transfers') ||
     hasPermission('classify_referrals') ||
     hasPermission('close_referral') ||
     hasPermission('check_and_assign_bed') ||
@@ -136,7 +137,7 @@ export const AmbulanceWorkspace: React.FC = () => {
       (r) =>
         r.id.toLowerCase().includes(q) ||
         r.patientName.toLowerCase().includes(q) ||
-        r.nationalId.toLowerCase().includes(q) ||
+        (r.nationalId ?? '').toLowerCase().includes(q) ||
         (r.ministerialNumber ?? '').toLowerCase().includes(q) ||
         r.targetHospital.toLowerCase().includes(q) ||
         r.sourceHospital.toLowerCase().includes(q)
@@ -171,6 +172,10 @@ export const AmbulanceWorkspace: React.FC = () => {
   const activeReferral = activeTransfer
     ? referralByRefCode.get(activeTransfer.referralRefCode) ?? null
     : null;
+  const isHistoricalTransfer = Boolean(
+    activeTransfer && activeReferral && !isReferralAcceptedForAmbulance(activeReferral)
+  );
+  const canEditSelectedTransfer = canEditAmbulance && Boolean(activeReferral) && !isHistoricalTransfer;
 
   // Populate workbench editor whenever selected transfer changes
   useEffect(() => {
@@ -261,7 +266,7 @@ export const AmbulanceWorkspace: React.FC = () => {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeTransfer) return;
+    if (!activeTransfer || !canEditSelectedTransfer) return;
     setFeedbackBanner(null);
 
     if (editStatus === 'not_transferred' && !editReason.trim()) {
@@ -806,7 +811,7 @@ export const AmbulanceWorkspace: React.FC = () => {
                   )}
                 </div>
 
-                {activeReferral && (
+                {activeReferral && activeRole.id !== 'ambulance_manager' && (
                   <button
                     type="button"
                     onClick={() => setDrawerReferral(activeReferral)}
@@ -818,7 +823,7 @@ export const AmbulanceWorkspace: React.FC = () => {
                 )}
               </div>
 
-              {activeReferral && (
+              {activeReferral && activeReferral.diagnosis && (
                 <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-1.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-500">حالة الإحالة الحالية:</span>
@@ -837,6 +842,16 @@ export const AmbulanceWorkspace: React.FC = () => {
                 </div>
               )}
 
+              {isHistoricalTransfer && (
+                <div className="text-[11px] text-slate-700 bg-slate-100 border border-slate-200 rounded px-3 py-2">
+                  سجل تاريخي لنقل مكتمل مرتبط بإحالة مغلقة — العرض فقط ولا يمكن تعديل بياناته.
+                </div>
+              )}
+
+              <fieldset
+                disabled={!canEditSelectedTransfer}
+                className="space-y-4 border-0 p-0 m-0 min-w-0"
+              >
               {/* Binary Transfer Outcome Question: هل تم النقل؟ */}
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-900">
@@ -993,7 +1008,7 @@ export const AmbulanceWorkspace: React.FC = () => {
               <button
                 type="submit"
                 disabled={
-                  !canEditAmbulance ||
+                  !canEditSelectedTransfer ||
                   savingEdit ||
                   (editStatus === 'not_transferred' && !editReason.trim())
                 }
@@ -1002,6 +1017,7 @@ export const AmbulanceWorkspace: React.FC = () => {
                 <Save className="w-4 h-4" />
                 <span>{savingEdit ? 'جاري الحفظ...' : 'حفظ حالة النقل الإسعافي'}</span>
               </button>
+              </fieldset>
             </form>
           )}
         </section>
