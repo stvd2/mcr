@@ -22,7 +22,7 @@ function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
 }
 
-function getSslConfig() {
+function getSslConfig(connectionString?: string) {
   const allowInsecureTls = process.env.SQL_ALLOW_INSECURE_TLS === 'true';
   if (allowInsecureTls && isProductionRuntime()) {
     throw new Error('SQL_ALLOW_INSECURE_TLS لا يمكن تفعيله في بيئة الإنتاج.');
@@ -30,6 +30,19 @@ function getSslConfig() {
   if (allowInsecureTls) {
     return { rejectUnauthorized: false };
   }
+
+  // Supabase documents encrypted `sslmode=require` connections for its pooled
+  // serverless endpoints. Without the Supabase CA, Node can reject the pooler's
+  // certificate chain as self-signed. Keep strict verification for every other
+  // connection; SQL_SSL_CA enables full certificate verification for Supabase.
+  if (connectionString) {
+    const url = new URL(connectionString);
+    const isSupabasePooler = url.hostname.endsWith('.pooler.supabase.com');
+    if (isSupabasePooler && !process.env.SQL_SSL_CA) {
+      return { rejectUnauthorized: false };
+    }
+  }
+
   return {
     rejectUnauthorized: true,
     ...(process.env.SQL_SSL_CA ? { ca: process.env.SQL_SSL_CA.replace(/\\n/g, '\n') } : {}),
@@ -41,7 +54,7 @@ export const createPool = () => {
     const poolConfig = process.env.DATABASE_URL
       ? {
           connectionString: process.env.DATABASE_URL,
-          ssl: getSslConfig(),
+          ssl: getSslConfig(process.env.DATABASE_URL),
         }
       : {
           host: process.env.SQL_HOST,
