@@ -2,6 +2,7 @@ import {
   ApprovedResponseTemplate,
   AuditLogEntry,
   BedRecord,
+  DepartmentRecord,
   HISPatientData,
   PermissionDefinition,
   ReferralCase,
@@ -10,6 +11,28 @@ import {
   SystemSettings,
   UserAccount,
 } from '../types/rbac';
+
+/**
+ * Canonical department identifiers used by the UI and access policy.
+ * Database rows may add departments, but these codes are stable and must not
+ * be replaced by Arabic display names in authorization decisions.
+ */
+export const FALLBACK_DEPARTMENTS: DepartmentRecord[] = [
+  { id: 1, code: 'ICU', nameAr: 'العناية المركزة للكبار', bedCategory: 'عناية' },
+  { id: 2, code: 'CCU', nameAr: 'عناية القلب', bedCategory: 'عناية' },
+  { id: 3, code: 'NICU', nameAr: 'عناية حديثي الولادة', bedCategory: 'عناية' },
+  { id: 4, code: 'SRG', nameAr: 'قسم الجراحة العامة', bedCategory: 'عادي' },
+  { id: 5, code: 'MED', nameAr: 'قسم الباطنية', bedCategory: 'عادي' },
+  { id: 6, code: 'ISO', nameAr: 'وحدة العزل التنفسي', bedCategory: 'عزل' },
+  { id: 7, code: 'ER', nameAr: 'الطوارئ', bedCategory: 'عادي' },
+  { id: 8, code: 'PED', nameAr: 'طب الأطفال', bedCategory: 'عادي' },
+  { id: 9, code: 'OBG', nameAr: 'النساء والولادة', bedCategory: 'عادي' },
+  { id: 10, code: 'ORT', nameAr: 'جراحة العظام والمفاصل', bedCategory: 'عادي' },
+  { id: 11, code: 'NSG', nameAr: 'جراحة المخ والأعصاب', bedCategory: 'عناية' },
+  { id: 12, code: 'CVS', nameAr: 'جراحة القلب والأوعية', bedCategory: 'عناية' },
+  { id: 13, code: 'ONC', nameAr: 'الأورام والعلاج الإشعاعي', bedCategory: 'عادي' },
+  { id: 14, code: 'ID', nameAr: 'الأمراض المعدية والعزل', bedCategory: 'عزل' },
+];
 
 export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   {
@@ -134,6 +157,8 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
       'pull_his_data',
       'issue_ministerial_number',
       'close_referral',
+      'view_ambulance_transport',
+      'manage_ambulance_transfers',
     ],
   },
   physician: {
@@ -160,13 +185,6 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
       'check_and_assign_bed',
       'route_to_insurance',
     ],
-  },
-  ambulance_manager: {
-    id: 'ambulance_manager',
-    nameAr: 'إدارة النقل الإسعافي',
-    shortDescAr: 'مساحة مستقلة لمتابعة الإحالات المقبولة اللازمة للتنفيذ وتسجيل وتحديث بيانات النقل فقط.',
-    defaultRoute: 'ambulance_transport',
-    permissions: ['view_ambulance_transport', 'manage_ambulance_transfers'],
   },
   insurance: {
     id: 'insurance',
@@ -201,7 +219,7 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
   },
 };
 
-export const INITIAL_USERS: UserAccount[] = [
+export const INITIAL_USERS: UserAccount[] = []; /*
   {
     id: 'usr-1',
     fullName: 'د. فيصل بن عبد الله القحطاني',
@@ -229,6 +247,7 @@ export const INITIAL_USERS: UserAccount[] = [
     email: 't.aldossari@hospital.med.sa',
     roleId: 'physician',
     department: 'الباطنية والعناية الحرجة',
+    departmentCode: 'ICU',
     active: true,
     lastActive: 'منذ 12 دقيقة',
   },
@@ -269,12 +288,13 @@ export const INITIAL_USERS: UserAccount[] = [
     email: 'r.alshehri@hospital.med.sa',
     roleId: 'physician',
     department: 'جراحة القلب والأوعية',
+    departmentCode: 'CVS',
     active: true,
     lastActive: 'منذ ساعة',
   },
-];
+]; */
 
-export const INITIAL_BEDS: BedRecord[] = [
+export const INITIAL_BEDS: BedRecord[] = []; /*
   // ICU - العناية المركزة للكبار (6 beds: 4 occupied, 1 available, 1 maintenance)
   { id: 'bed-icu-1', bedNumber: 'ICU-101', ward: 'العناية المركزة للكبار', wardCode: 'ICU', bedCategory: 'عناية', bedType: 'سرير عناية مركزة', status: 'occupied', patientName: 'سعد بن راشد المري', referralId: 'REF-1042', updatedAt: '08:15' },
   { id: 'bed-icu-2', bedNumber: 'ICU-102', ward: 'العناية المركزة للكبار', wardCode: 'ICU', bedCategory: 'عناية', bedType: 'سرير عناية مركزة', status: 'occupied', patientName: 'هند بنت علي الزهراني', updatedAt: '07:40' },
@@ -314,7 +334,7 @@ export const INITIAL_BEDS: BedRecord[] = [
   { id: 'bed-iso-1', bedNumber: 'ISO-601', ward: 'وحدة العزل التنفسي', wardCode: 'ISO', bedCategory: 'عزل', bedType: 'سرير عزل ضغط سالب', status: 'occupied', patientName: 'سالم بن علي اليامي', updatedAt: '05:50' },
   { id: 'bed-iso-2', bedNumber: 'ISO-602', ward: 'وحدة العزل التنفسي', wardCode: 'ISO', bedCategory: 'عزل', bedType: 'سرير عزل ضغط سالب', status: 'available', updatedAt: '09:40' },
   { id: 'bed-iso-3', bedNumber: 'ISO-603', ward: 'وحدة العزل التنفسي', wardCode: 'ISO', bedCategory: 'عزل', bedType: 'سرير عزل ضغط سالب', status: 'maintenance', updatedAt: '06:00' },
-];
+]; */
 
 export const APPROVED_RESPONSE_TEMPLATES: ApprovedResponseTemplate[] = [
   {
@@ -347,7 +367,7 @@ export const APPROVED_RESPONSE_TEMPLATES: ApprovedResponseTemplate[] = [
   },
 ];
 
-export const HIS_DIRECTORY: Record<string, HISPatientData> = {
+export const HIS_DIRECTORY: Record<string, HISPatientData> = {}; /*
   '1045829104': {
     mrn: 'MRN-884120',
     nationalId: '1045829104',
@@ -387,7 +407,7 @@ export const HIS_DIRECTORY: Record<string, HISPatientData> = {
     insuranceEligibility: 'غير مؤهل (زائر) — وثيقة بوبا العربية',
     policyExpiryDate: '2027-03-20',
   },
-};
+}; */
 
 export const DRG_CATALOG = [
   { code: 'DRG-280', desc: 'احتشاء عضلة القلب الحاد مع مضاعفات كبرى (AMI w MCC)' },
@@ -408,7 +428,7 @@ export const ICD_CATALOG = [
   { code: 'P07.3', desc: 'خداج ولادي (نقص وزن الولادة)' },
 ];
 
-export const INITIAL_REFERRALS: ReferralCase[] = [
+export const INITIAL_REFERRALS: ReferralCase[] = []; /*
   // Outbound Step 2->3: Emergency + Eligible -> directly at Bed Management
   {
     id: 'REF-1041',
@@ -421,6 +441,7 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
     age: 58,
     gender: 'ذكر',
     specialty: 'جراحة القلب التداخلية',
+    departmentCode: 'CVS',
     diagnosis: 'جلطة قلبية حادة في الجدار الأمامي (STEMI)',
     clinicalSummary: 'المريض يعاني من ألم صدري حاد منذ ساعتين مع ارتفاع ST، يحتاج قسطرة قلبية عاجلة.',
     vitals: 'BP 152/94 · HR 104 · SpO2 93%',
@@ -461,6 +482,7 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
     age: 44,
     gender: 'أنثى',
     specialty: 'جراحة المخ والأعصاب',
+    departmentCode: 'NSG',
     diagnosis: 'تمدد وعائي دماغي يتطلب قسطرة وتدخلاً عصبياً',
     clinicalSummary: 'مريضة زائرة، لم يتوفر سرير في عناية القلب/الأعصاب، موجهة آلياً للتأمين لإدخال DRG/ICD.',
     vitals: 'BP 118/76 · HR 82 · SpO2 98%',
@@ -497,6 +519,7 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
     age: 66,
     gender: 'ذكر',
     specialty: 'الأورام والعلاج الإشعاعي',
+    departmentCode: 'ONC',
     diagnosis: 'ورم رئوي يتطلب جلسات علاج إشعاعي موجه (SBRT)',
     clinicalSummary: 'تمت تغطية الحالة من التأمين برمز DRG وICD وبانتظار تعبئة الطبيب لنموذج شراء الخدمة.',
     vitals: 'BP 95/60 · HR 116 · SpO2 89%',
@@ -542,6 +565,7 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
     age: 51,
     gender: 'ذكر',
     specialty: 'جراحة العظام والمفاصل',
+    departmentCode: 'ORT',
     diagnosis: 'كسر معقد في مفصل الورك يتطلب استبدالاً كلياً',
     clinicalSummary: 'أتم الطبيب نموذج شراء الخدمة بعد التأمين، والطلب الآن لدى المنسق لسحب HIS وإصدار الرقم الوزاري.',
     vitals: 'BP 128/80 · HR 79 · SpO2 98%',
@@ -622,6 +646,7 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
     age: 34,
     gender: 'أنثى',
     specialty: 'الجراحة العامة والمناظير',
+    departmentCode: 'SRG',
     assignedPhysicianId: 'usr-3',
     assignedPhysicianName: 'د. طارق بن خالد الدوسري',
     diagnosis: 'التهاب حاد في المرارة مع حصوات مسدودة للقناة الصفراوية',
@@ -653,6 +678,7 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
     age: 61,
     gender: 'ذكر',
     specialty: 'العناية المركزة والباطنية',
+    departmentCode: 'ICU',
     assignedPhysicianId: 'usr-3',
     assignedPhysicianName: 'د. طارق بن خالد الدوسري',
     diagnosis: 'غيبوبة كبدية وحماض استقلابي يتطلب عناية مركزة',
@@ -693,6 +719,7 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
     age: 62,
     gender: 'ذكر',
     specialty: 'العناية الحرجة والتنفسية',
+    departmentCode: 'ICU',
     assignedPhysicianId: 'usr-3',
     assignedPhysicianName: 'د. طارق بن خالد الدوسري',
     diagnosis: 'فشل تنفسي حاد من النوع الأول مع التهاب رئوي شديد',
@@ -739,6 +766,7 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
     age: 29,
     gender: 'أنثى',
     specialty: 'الأمراض المعدية والعزل',
+    departmentCode: 'ID',
     diagnosis: 'عدوى تنفسية حادة معزولة تتطلب متابعة في مركز متخصص',
     clinicalSummary: 'تم إصدار الرقم الوزاري وإشعار الطبيب وبانتظار قبول المستشفى المستقبل.',
     vitals: 'BP 114/72 · HR 88 · SpO2 95%',
@@ -771,6 +799,7 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
     age: 71,
     gender: 'ذكر',
     specialty: 'الباطنية والسكري',
+    departmentCode: 'MED',
     assignedPhysicianId: 'usr-3',
     assignedPhysicianName: 'د. طارق بن خالد الدوسري',
     diagnosis: 'حماض كيتوني سكري شديد مستقر حالياً',
@@ -791,20 +820,20 @@ export const INITIAL_REFERRALS: ReferralCase[] = [
       { id: 'tl-81', timestamp: '27 نوفمبر', actorName: 'أ. سارة بنت محمد العتيبي', actorRole: 'coordinator', action: 'تأكيد وصول المريض وإغلاق الإحالة الواردة' },
     ],
   },
-];
+]; */
 
 export const INITIAL_SETTINGS: SystemSettings = {
-  hospitalName: 'مستشفى الملك فيصل المرجعي — بوابة الإحالات',
-  hisEndpointUrl: 'https://his-hl7.hospital.med.sa/fhir/v4',
-  hisAutoSync: true,
-  ministerialPrefix: 'MOH-2026',
+  hospitalName: 'بوابة الإحالات الطبية',
+  hisEndpointUrl: '',
+  hisAutoSync: false,
+  ministerialPrefix: '',
   lifeSavingSlaMinutes: 15,
   emergencySlaMinutes: 45,
   bedHoldMinutes: 90,
   strictInsuranceLock: true,
 };
 
-export const INITIAL_AUDIT_LOGS: AuditLogEntry[] = [
+export const INITIAL_AUDIT_LOGS: AuditLogEntry[] = []; /*
   {
     id: 'aud-1',
     timestamp: '09:35',
@@ -841,7 +870,7 @@ export const INITIAL_AUDIT_LOGS: AuditLogEntry[] = [
     action: 'تأكيد التسكين الفعلي على سرير ICU-101 للإحالة الواردة REF-1042',
     targetId: 'REF-1042',
   },
-];
+]; */
 
 export const OUTBOUND_TYPE_LABELS: Record<string, string> = {
   inpatient: 'تنويم',
@@ -929,7 +958,13 @@ export const STATUS_LABELS: Record<
   declined_medical: { label: 'معتذر طبياً', tone: 'crimson' },
 };
 
-export const WEEKLY_REFERRAL_SERIES = [
+export const WEEKLY_REFERRAL_SERIES: Array<{
+  day: string;
+  outbound: number;
+  inbound: number;
+  transferred: number;
+}> = [];
+/*
   { day: 'السبت', outbound: 11, inbound: 9, transferred: 7 },
   { day: 'الأحد', outbound: 14, inbound: 12, transferred: 10 },
   { day: 'الإثنين', outbound: 18, inbound: 15, transferred: 13 },
@@ -937,4 +972,4 @@ export const WEEKLY_REFERRAL_SERIES = [
   { day: 'الأربعاء', outbound: 19, inbound: 16, transferred: 14 },
   { day: 'الخميس', outbound: 16, inbound: 11, transferred: 9 },
   { day: 'اليوم', outbound: 15, inbound: 13, transferred: 11 },
-];
+]; */
