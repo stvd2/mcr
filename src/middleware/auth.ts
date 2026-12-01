@@ -25,9 +25,6 @@ export interface AuthRequest extends Request {
   dbUser?: DbUserRow;
 }
 
-const BOOTSTRAP_ADMIN_EMAIL =
-  process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() || 'stvd43@gmail.com';
-
 export async function getOrCreateAuthenticatedUser(decoded: DecodedIdToken): Promise<DbUserRow> {
   const email = (decoded.email ?? `${decoded.uid}@hospital.local`).toLowerCase();
   const displayName = decoded.name || email.split('@')[0];
@@ -62,15 +59,6 @@ export async function getOrCreateAuthenticatedUser(decoded: DecodedIdToken): Pro
       }
 
       // Check if any admin user exists yet
-      const existingAdmins = await db
-        .select()
-        .from(users)
-        .where(eq(users.role, 'admin'))
-        .limit(1);
-
-      const isBootstrapAdmin =
-        email === BOOTSTRAP_ADMIN_EMAIL || existingAdmins.length === 0;
-
       const inserted = await db
         .insert(users)
         .values({
@@ -78,12 +66,12 @@ export async function getOrCreateAuthenticatedUser(decoded: DecodedIdToken): Pro
           fullName: displayName,
           username,
           email,
-          role: isBootstrapAdmin ? 'admin' : 'doctor',
-          department: isBootstrapAdmin ? 'تقنية المعلومات والحوكمة' : 'بانتظار التعيين',
-          requestedRole: isBootstrapAdmin ? 'admin' : 'doctor',
-          approvalStatus: isBootstrapAdmin ? 'approved' : 'pending',
-          active: true,
-          lastActive: 'نشط الآن',
+          role: 'doctor',
+          department: 'بانتظار التعيين',
+          requestedRole: 'doctor',
+          approvalStatus: 'pending',
+          active: false,
+          lastActive: 'بانتظار اعتماد مدير النظام',
         })
         .onConflictDoUpdate({
           target: users.uid,

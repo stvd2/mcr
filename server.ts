@@ -40,6 +40,7 @@ import {
   updateUserAccountDb,
   upsertAmbulanceTransferDb,
 } from './src/db/repository.ts';
+import { filterBootstrapState } from './src/utils/stateAccess.ts';
 import {
   AmbulanceTransferStatus,
   CaseClassification,
@@ -114,6 +115,56 @@ const ALLOWED_AMBULANCE_STATUSES = new Set<AmbulanceTransferStatus>([
   'transferred',
   'not_transferred',
 ]);
+
+const ATTACHMENT_EXTENSIONS: Record<string, string[]> = {
+  'application/pdf': ['.pdf'],
+  'image/png': ['.png'],
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/jpg': ['.jpg', '.jpeg'],
+  'image/webp': ['.webp'],
+  'text/plain': ['.txt'],
+};
+
+function sanitizeAttachmentFileName(fileName: string): string {
+  const baseName = fileName.replace(/\\/g, '/').split('/').pop() ?? '';
+  const cleaned = baseName
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[^a-zA-Z0-9._\-\u0600-\u06ff ]/g, '_')
+    .trim()
+    .slice(0, 120);
+  return cleaned || 'medical-attachment';
+}
+
+function decodeAttachmentBase64(value: unknown): Buffer | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.replace(/\s/g, '');
+  if (!normalized || normalized.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) {
+    return null;
+  }
+  const decoded = Buffer.from(normalized, 'base64');
+  return decoded.length > 0 ? decoded : null;
+}
+
+function attachmentContentMatches(buffer: Buffer, mimeType: string, fileName: string): boolean {
+  const normalizedMime = mimeType.toLowerCase();
+  const lowerName = fileName.toLowerCase();
+  const validExtension = ATTACHMENT_EXTENSIONS[normalizedMime]?.some((extension) =>
+    lowerName.endsWith(extension)
+  );
+  if (!validExtension) return false;
+
+  if (normalizedMime === 'application/pdf') return buffer.subarray(0, 5).toString() === '%PDF-';
+  if (normalizedMime === 'image/png') {
+    return buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  }
+  if (normalizedMime === 'image/jpeg' || normalizedMime === 'image/jpg') {
+    return buffer.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+  }
+  if (normalizedMime === 'image/webp') {
+    return buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP';
+  }
+  return !buffer.includes(0);
+}
 
 function computeOutboundInitialRoutingServer(
   outboundType: OutboundReferralType,
@@ -332,7 +383,14 @@ export async function createApp() {
           ),
         });
       }
-      res.json(state);
+      res.json(
+        filterBootstrapState(state, {
+          role: dbRoleToRoleId(req.dbUser!.role),
+          uid: req.dbUser!.uid,
+          fullName: req.dbUser!.fullName,
+          department: req.dbUser!.department,
+        })
+      );
     } catch (error: any) {
       res.status(500).json({ error: error?.message || 'تعذر تحميل بيانات النظام.' });
     }
@@ -904,23 +962,7 @@ export async function createApp() {
   app.post('/api/ambulance-transfers', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
       const actor = resolveActor(req);
-      if (
-        !(await ensurePermission(
-          actor,
-          [
-            'manage_ambulance_transfers',
-            'classify_referrals',
-            'close_referral',
-            'check_and_assign_bed',
-            'create_outbound_referral',
-            'respond_inbound_medical',
-            'manage_system_admin',
-          ],
-          res
-        ))
-      ) {
-        return;
-      }
+      if (!(await ensurePermission(actor, ['manage_ambulance_transfers'], res))) return;
 
       const body = (req.body ?? {}) as Record<string, unknown>;
       const refCode = String(body.refCode ?? '').trim();
@@ -1029,23 +1071,30 @@ export async function createApp() {
         if (!fileName || !mimeType || !fileDataBase64) {
           return res.status(400).json({ error: 'بيانات المرفق غير مكتملة.' });
         }
-        if (!ALLOWED_MIME_TYPES.has(String(mimeType).toLowerCase())) {
+        const normalizedMimeType = String(mimeType).toLowerCase();
+        if (!ALLOWED_MIME_TYPES.has(normalizedMimeType)) {
           return res.status(400).json({
             error: 'نوع الملف غير مدعوم. يُسمح بملفات PDF والصور الطبية فقط.',
           });
         }
-        const decodedBuffer = Buffer.from(String(fileDataBase64), 'base64');
-        if (decodedBuffer.length === 0 || decodedBuffer.length > 5 * 1024 * 1024) {
+        const safeFileName = sanitizeAttachmentFileName(String(fileName));
+        const decodedBuffer = decodeAttachmentBase64(fileDataBase64);
+        if (!decodedBuffer || decodedBuffer.length > 5 * 1024 * 1024) {
           return res.status(400).json({ error: 'الحد الأقصى لحجم المرفق 5 ميجابايت.' });
+        }
+        if (!attachmentContentMatches(decodedBuffer, normalizedMimeType, safeFileName)) {
+          return res.status(400).json({
+            error: 'محتوى الملف لا يطابق نوعه أو امتداده المعلن.',
+          });
         }
 
         const item = await addReferralAttachmentDb(
           refCode,
           {
-            fileName: String(fileName),
-            mimeType: String(mimeType),
+            fileName: safeFileName,
+            mimeType: normalizedMimeType,
             fileSizeBytes: decodedBuffer.length,
-            fileDataBase64: String(fileDataBase64),
+            fileDataBase64: String(fileDataBase64).replace(/\s/g, ''),
           },
           actor.effectiveName,
           actor.effectiveRole
@@ -1080,6 +1129,9 @@ export async function createApp() {
 
       const att = record.attachment;
       const buffer = Buffer.from(att.fileDataBase64, 'base64');
+      if (!attachmentContentMatches(buffer, att.mimeType, att.fileName)) {
+        return res.status(422).json({ error: 'تم رفض المرفق لأن محتواه لا يطابق بياناته المسجلة.' });
+      }
       res.setHeader('Content-Type', att.mimeType);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader(

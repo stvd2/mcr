@@ -2123,26 +2123,24 @@ export async function upsertAmbulanceTransferDb(
         throw new Error('لا يمكن تعديل سجل النقل بعد إغلاق الإحالة.');
       }
 
-      if (actorRole === 'ambulance_manager') {
-        let medicalDecision: string | undefined;
-        if (refRow.direction === 'in') {
-          const responseRows = await tx
-            .select({ decision: medicalResponses.decision })
-            .from(medicalResponses)
-            .where(eq(medicalResponses.referralId, refRow.id))
-            .orderBy(desc(medicalResponses.id))
-            .limit(1);
-          medicalDecision = responseRows[0]?.decision ?? undefined;
-        }
-        const accepted = isReferralAcceptedForAmbulance({
-          direction: refRow.direction === 'out' ? 'outbound' : 'inbound',
-          status: refRow.status as ReferralStatus,
-          medicalResponse: medicalDecision
-            ? ({ decision: medicalDecision } as MedicalResponseDetails)
-            : undefined,
-        });
-        if (!accepted) throw new Error('لا يمكن إدارة النقل إلا لإحالة مقبولة وغير مغلقة.');
+      let medicalDecision: string | undefined;
+      if (refRow.direction === 'in') {
+        const responseRows = await tx
+          .select({ decision: medicalResponses.decision })
+          .from(medicalResponses)
+          .where(eq(medicalResponses.referralId, refRow.id))
+          .orderBy(desc(medicalResponses.id))
+          .limit(1);
+        medicalDecision = responseRows[0]?.decision ?? undefined;
       }
+      const accepted = isReferralAcceptedForAmbulance({
+        direction: refRow.direction === 'out' ? 'outbound' : 'inbound',
+        status: refRow.status as ReferralStatus,
+        medicalResponse: medicalDecision
+          ? ({ decision: medicalDecision } as MedicalResponseDetails)
+          : undefined,
+      });
+      if (!accepted) throw new Error('لا يمكن إدارة النقل إلا لإحالة مقبولة وغير مغلقة.');
 
       const existingRows = await tx
         .select()

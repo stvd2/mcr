@@ -18,19 +18,42 @@ function isExpectedIdleDisconnect(err: unknown): boolean {
   );
 }
 
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+}
+
+function getSslConfig() {
+  const allowInsecureTls = process.env.SQL_ALLOW_INSECURE_TLS === 'true';
+  if (allowInsecureTls && isProductionRuntime()) {
+    throw new Error('SQL_ALLOW_INSECURE_TLS لا يمكن تفعيله في بيئة الإنتاج.');
+  }
+  if (allowInsecureTls) {
+    return { rejectUnauthorized: false };
+  }
+  return {
+    rejectUnauthorized: true,
+    ...(process.env.SQL_SSL_CA ? { ca: process.env.SQL_SSL_CA.replace(/\\n/g, '\n') } : {}),
+  };
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
     const poolConfig = process.env.DATABASE_URL
       ? {
           connectionString: process.env.DATABASE_URL,
-          ssl: { rejectUnauthorized: false },
+          ssl: getSslConfig(),
         }
       : {
           host: process.env.SQL_HOST,
           user: process.env.SQL_USER,
           password: process.env.SQL_PASSWORD,
           database: process.env.SQL_DB_NAME,
-          ssl: process.env.SQL_SSL === 'false' ? false : { rejectUnauthorized: false },
+          ssl:
+            process.env.SQL_SSL === 'false'
+              ? isProductionRuntime()
+                ? getSslConfig()
+                : false
+              : getSslConfig(),
         };
 
     global._postgresPool = new Pool({

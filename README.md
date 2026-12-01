@@ -27,7 +27,7 @@
 npx drizzle-kit push --config=src/db/drizzle.config.ts
 ```
 
-يستخدم `src/db` اتصال `DATABASE_URL` مع SSL غير متحقق من الشهادة (`rejectUnauthorized: false`) ليتوافق مع Session Pooler في Supabase، ويعود تلقائيًا إلى متغيرات `SQL_*` عند غياب `DATABASE_URL`.
+يستخدم `src/db` اتصال `DATABASE_URL` مع تحقق من شهادة TLS افتراضيًا (`rejectUnauthorized: true`) ويقبل `SQL_SSL_CA` لشهادة CA موثوقة. لا يُسمح بتعطيل التحقق إلا محليًا عبر `SQL_ALLOW_INSECURE_TLS=true`، ويُرفض هذا الخيار في الإنتاج. يعود التطبيق تلقائيًا إلى متغيرات `SQL_*` عند غياب `DATABASE_URL`.
 
 ### 3. تهيئة مدير النظام ومزامنة مستخدمي Firebase
 يتطلب السكريبت اعتماد Firebase Admin على الخادم (`FIREBASE_PROJECT_ID` و`FIREBASE_CLIENT_EMAIL` و`FIREBASE_PRIVATE_KEY`). عند إنشاء مدير النظام لأول مرة، يطبع كلمة المرور مرة واحدة فقط ولا يخزنها في المستودع:
@@ -38,7 +38,7 @@ SEED_ADMIN_EMAIL="admin@example.com" npm run seed:admin
 ```bash
 npm run sync:users
 ```
-إذا لم يوجد أي مدير نظام، فإن أول مستخدم مصادق عليه يُرقّى تلقائيًا إلى `sys_admin` (المخزن في قاعدة البيانات كدور `admin`).
+لا يرقّي التسجيل العام أي مستخدم تلقائيًا إلى `sys_admin`. استخدم `npm run seed:admin` كإجراء Bootstrap إداري صريح على بيئة مصرح بها، ثم راجع الحساب وسجلاته قبل فتح التسجيل العام.
 
 ### 4. أوامر التشغيل والبناء والنشر
 ```bash
