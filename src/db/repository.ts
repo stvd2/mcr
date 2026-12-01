@@ -138,8 +138,16 @@ export async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
 
 let seededPromise: Promise<void> | null = null;
 
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+}
+
 export async function ensureSeeded(): Promise<void> {
   if (seededPromise) return seededPromise;
+
+  // Demo data must never be inserted implicitly by a production request.
+  // Production data is provisioned through an explicit, reviewed migration/bootstrap step.
+  if (isProductionRuntime()) return;
 
   seededPromise = (async () => {
     try {

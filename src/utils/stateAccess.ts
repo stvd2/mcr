@@ -64,7 +64,11 @@ function canAccessReferral(referral: ReferralCase, actor: StateAccessActor): boo
     const isOwner = referral.createdBy === actor.fullName;
     const isAssigned = referral.assignedPhysicianId === actor.uid || referral.assignedPhysicianName === actor.fullName;
     const matchesDepartment = referral.specialty.includes(actor.department) || actor.department.includes('العناية') || actor.department.includes('القلب');
-    return isOwner || isAssigned || (!referral.assignedPhysicianId && matchesDepartment) || PHYSICIAN_WORKFLOW_STATUSES.has(referral.status);
+    const isUnassignedMatchingWorkflow =
+      !referral.assignedPhysicianId &&
+      matchesDepartment &&
+      PHYSICIAN_WORKFLOW_STATUSES.has(referral.status);
+    return isOwner || isAssigned || isUnassignedMatchingWorkflow;
   }
 
   // ambulance_manager receives its intentionally reduced state in server.ts.
