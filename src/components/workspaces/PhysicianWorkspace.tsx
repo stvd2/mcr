@@ -14,6 +14,7 @@ import { useApp, computeOutboundInitialRouting } from '../../context/AppContext'
 import {
   APPROVED_RESPONSE_TEMPLATES,
   ELIGIBILITY_LABELS,
+  FALLBACK_DEPARTMENTS,
   OUTBOUND_TYPE_LABELS,
 } from '../../data/mockData';
 import {
@@ -25,7 +26,12 @@ import {
 import { ClassificationText, StatusLabel } from '../shared/StatusText';
 import { DrawerTab, ReferralDetailDrawer } from '../shared/ReferralDetailDrawer';
 
-type PhysicianTab = 'outbound_create' | 'service_purchase' | 'inbound_review';
+type PhysicianTab =
+  | 'outbound_create'
+  | 'outbound_tracking'
+  | 'service_purchase'
+  | 'inbound_review'
+  | 'inbound_tracking';
 
 export const PhysicianWorkspace: React.FC = () => {
   const {
@@ -51,6 +57,32 @@ export const PhysicianWorkspace: React.FC = () => {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('details');
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [outboundStep, setOutboundStep] = useState(1);
+
+  const validateOutboundStep = (step: number): string | null => {
+    if (step === 1 && (!mrn.trim() || !patientName.trim() || !nationalId.trim())) {
+      return 'يرجى تعبئة رقم الملف الطبي واسم المريض ورقم الهوية قبل الانتقال.';
+    }
+    if (step === 2 && (!diagnosis.trim() || !departmentCode)) {
+      return 'يرجى إدخال التشخيص واختيار القسم قبل الانتقال.';
+    }
+    if (step === 3 && !targetHospital.trim()) {
+      return 'يرجى تحديد المستشفى المستقبِل قبل المراجعة.';
+    }
+    return null;
+  };
+
+  const goToOutboundStep = (nextStep: number) => {
+    if (nextStep > outboundStep) {
+      const error = validateOutboundStep(outboundStep);
+      if (error) {
+        setValidationError(error);
+        return;
+      }
+    }
+    setValidationError(null);
+    setOutboundStep(Math.min(4, Math.max(1, nextStep)));
+  };
 
   // Outbound creation form state
   const [mrn, setMrn] = useState('');
@@ -59,33 +91,42 @@ export const PhysicianWorkspace: React.FC = () => {
   const [age, setAge] = useState('45');
   const [gender, setGender] = useState<'ذكر' | 'أنثى'>('ذكر');
   const [outboundType, setOutboundType] = useState<OutboundReferralType>('inpatient');
-  const [patientEligibility, setPatientEligibility] =
-    useState<PatientEligibility>('eligible');
-
-  // Mandatory basic insurance for Visitor
-  const [insProvider, setInsProvider] = useState('');
-  const [insPolicyNumber, setInsPolicyNumber] = useState('');
-  const [insExpiryDate, setInsExpiryDate] = useState('');
+  // أهلية المريض والتأمين يحددهما المنسق/التأمين خارج نموذج الطبيب.
+  const patientEligibility: PatientEligibility = 'eligible';
 
   const [specialty, setSpecialty] = useState('جراحة القلب والأوعية');
+  const [departmentCode, setDepartmentCode] = useState('CVS');
   const [diagnosis, setDiagnosis] = useState('');
   const [clinicalSummary, setClinicalSummary] = useState('');
-  const [vitals, setVitals] = useState('BP 125/80 · HR 84 · SpO2 97%');
   const [targetHospital, setTargetHospital] = useState('مركز الأمير سلطان للقلب');
   const [requiredBedCategory, setRequiredBedCategory] = useState<'عناية' | 'عادي' | 'عزل'>('عناية');
+  const [requiredBedWardCode, setRequiredBedWardCode] = useState('ICU');
   const [requiredBedType, setRequiredBedType] = useState('العناية المركزة للكبار');
 
   const departmentOptions = useMemo(() => {
     if (state.departments.length > 0) return state.departments;
-    return [
-      { id: 1, code: 'ICU', nameAr: 'العناية المركزة للكبار', bedCategory: 'عناية' },
-      { id: 2, code: 'CCU', nameAr: 'عناية القلب', bedCategory: 'عناية' },
-      { id: 3, code: 'NICU', nameAr: 'عناية حديثي الولادة', bedCategory: 'عناية' },
-      { id: 4, code: 'SRG', nameAr: 'قسم الجراحة العامة', bedCategory: 'عادي' },
-      { id: 5, code: 'MED', nameAr: 'قسم الباطنية', bedCategory: 'عادي' },
-      { id: 6, code: 'ISO', nameAr: 'وحدة العزل التنفسي', bedCategory: 'عزل' },
-    ];
+    return FALLBACK_DEPARTMENTS;
   }, [state.departments]);
+
+  const handleDepartmentChange = (code: string) => {
+    setDepartmentCode(code);
+    const matched = departmentOptions.find((department) => department.code === code);
+    if (matched) setSpecialty(matched.nameAr);
+  };
+
+  const handleRequiredBedWardChange = (code: string) => {
+    setRequiredBedWardCode(code);
+    const matched = departmentOptions.find((department) => department.code === code);
+    if (!matched) return;
+    setRequiredBedType(matched.nameAr);
+    if (
+      matched.bedCategory === 'عناية' ||
+      matched.bedCategory === 'عادي' ||
+      matched.bedCategory === 'عزل'
+    ) {
+      setRequiredBedCategory(matched.bedCategory);
+    }
+  };
 
   const externalHospitalOptions = useMemo(
     () => state.hospitals.filter((h) => !h.isLocal),
@@ -169,44 +210,21 @@ export const PhysicianWorkspace: React.FC = () => {
     servicePurchaseQueue[0] ??
     null;
 
-  const handleQuickFillVisitor = () => {
-    setMrn('MRN-920411');
-    setPatientName('سلطان بن فهد البقمي');
-    setNationalId('2058239412');
-    setAge('59');
-    setGender('ذكر');
-    setOutboundType('outpatient');
-    setPatientEligibility('visitor');
-    setInsProvider('التعاونية للتأمين الصحي');
-    setInsPolicyNumber('TAW-VIS-881203');
-    setInsExpiryDate('2027-05-15');
-    setSpecialty('جراحة القلب التداخلية');
-    setDiagnosis('تضيق شرياني يتطلب تقييماً تخصصياً خارجياً');
-    setClinicalSummary('مريض زائر يحمل وثيقة تأمين سارية وبحاجة إلى إحالة عيادات تخصصية.');
-    setVitals('BP 134/84 · HR 82 · SpO2 97%');
-    setTargetHospital('مركز الأمير سلطان للقلب');
-    setRequiredBedCategory('عادي');
-    setRequiredBedType('قسم الباطنية');
-    setValidationError(null);
-  };
-
   const handleCreateOutbound = (e: React.FormEvent) => {
     e.preventDefault();
     setValidationError(null);
 
-    if (!mrn.trim() || !patientName.trim() || !nationalId.trim() || !diagnosis.trim()) {
-      setValidationError('يرجى تعبئة رقم الملف الطبي واسم المريض ورقم الهوية والتشخيص.');
+    if (
+      !mrn.trim() ||
+      !patientName.trim() ||
+      !nationalId.trim() ||
+      !diagnosis.trim() ||
+      !departmentCode
+    ) {
+      setValidationError(
+        'يرجى تعبئة رقم الملف الطبي واسم المريض ورقم الهوية والتشخيص واختيار القسم.'
+      );
       return;
-    }
-
-    // Mandatory validation for Visitor (غير مؤهل - زائر)
-    if (patientEligibility === 'visitor') {
-      if (!insProvider.trim() || !insPolicyNumber.trim() || !insExpiryDate.trim()) {
-        setValidationError(
-          'تنبيه إلزامي: المريض غير مؤهل (زائر)، يجب إدخال بيانات التأمين/الأهلية الأساسية (شركة التأمين، رقم البوليصة، وتاريخ الانتهاء) قبل الإرسال.'
-        );
-        return;
-      }
     }
 
     const created = createOutboundReferral({
@@ -217,18 +235,12 @@ export const PhysicianWorkspace: React.FC = () => {
       gender,
       outboundType,
       patientEligibility,
-      basicInsurance:
-        patientEligibility === 'visitor'
-          ? {
-              providerName: insProvider.trim(),
-              policyNumber: insPolicyNumber.trim(),
-              expiryDate: insExpiryDate.trim(),
-            }
-          : undefined,
+      basicInsurance: undefined,
       specialty,
+      departmentCode,
       diagnosis: diagnosis.trim(),
       clinicalSummary: clinicalSummary.trim() || diagnosis.trim(),
-      vitals: vitals.trim(),
+      vitals: '',
       targetHospital: targetHospital.trim(),
       requiredBedCategory,
       requiredBedType,
@@ -242,9 +254,6 @@ export const PhysicianWorkspace: React.FC = () => {
     setNationalId('');
     setDiagnosis('');
     setClinicalSummary('');
-    setInsProvider('');
-    setInsPolicyNumber('');
-    setInsExpiryDate('');
   };
 
   const handleSubmitServicePurchase = (e: React.FormEvent) => {
@@ -369,6 +378,22 @@ export const PhysicianWorkspace: React.FC = () => {
               <span>إنشاء الإحالات الصادرة</span>
             </button>
           )}
+          {canCreateOutbound && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('outbound_tracking')}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                activeTab === 'outbound_tracking'
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Eye className="w-4 h-4" />
+              <span>
+                متابعة الصادر (<span className="tabular-nums">{outboundReferrals.length}</span>)
+              </span>
+            </button>
+          )}
           {canServicePurchase && (
             <button
               type="button"
@@ -401,6 +426,22 @@ export const PhysicianWorkspace: React.FC = () => {
               </span>
             </button>
           )}
+          {canRespondInbound && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('inbound_tracking')}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                activeTab === 'inbound_tracking'
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Eye className="w-4 h-4" />
+              <span>
+                متابعة الوارد (<span className="tabular-nums">{inboundQueue.length}</span>)
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -421,11 +462,13 @@ export const PhysicianWorkspace: React.FC = () => {
       )}
 
       {/* Tab 1: Create Outbound Referral with Automatic Routing */}
-      {activeTab === 'outbound_create' && canCreateOutbound && (
+      {(activeTab === 'outbound_create' || activeTab === 'outbound_tracking') && canCreateOutbound && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={handleCreateOutbound}
-            className="xl:col-span-7 bg-white border border-slate-200 rounded-lg p-6 space-y-5"
+            className={`xl:col-span-7 bg-white border border-slate-200 rounded-lg p-6 space-y-5 ${
+              activeTab === 'outbound_tracking' ? 'hidden' : ''
+            }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
               <div>
@@ -433,16 +476,22 @@ export const PhysicianWorkspace: React.FC = () => {
                   إنشاء إحالة صادرة (التوجيه التلقائي حسب الحالة والأهلية)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  أدخل رقم الملف الطبي وتفاصيل الحالة ونوع الإحالة وأهلية المريض
+                  أدخل بيانات المريض والتقييم السريري والوجهة المطلوبة
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleQuickFillVisitor}
-                className="text-xs font-medium text-teal-700 hover:text-teal-900 underline"
-              >
-                تعبئة نموذج مريض زائر
-              </button>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-1 text-[11px]" aria-label="خطوات إنشاء الإحالة">
+                {['بيانات المريض', 'التقييم والتشخيص', 'الوجهة والسرير', 'المراجعة والإرسال'].map((step, index) => (
+                  <button
+                    key={step}
+                    type="button"
+                    onClick={() => index + 1 <= outboundStep ? setOutboundStep(index + 1) : goToOutboundStep(index + 1)}
+                    aria-current={outboundStep === index + 1 ? 'step' : undefined}
+                    className={`rounded-md border px-2 py-2 text-center transition-colors ${outboundStep === index + 1 ? 'border-teal-700 bg-teal-50 text-teal-900 font-semibold' : index + 1 < outboundStep ? 'border-teal-200 text-teal-700' : 'border-slate-200 text-slate-500'}`}
+                  >
+                    <span className="font-mono">{index + 1}</span> · {step}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {validationError && (
@@ -452,7 +501,7 @@ export const PhysicianWorkspace: React.FC = () => {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div hidden={outboundStep !== 1} className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   رقم الملف الطبي (MRN) *
@@ -494,8 +543,8 @@ export const PhysicianWorkspace: React.FC = () => {
               </div>
             </div>
 
-            {/* Referral Type & Patient Eligibility */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+            {/* Referral type only; patient eligibility is handled by the coordinator. */}
+            <div hidden={outboundStep !== 1} className="pt-2 border-t border-slate-100">
               <div>
                 <label className="block text-xs font-semibold text-slate-800 mb-2">
                   نوع الإحالة *
@@ -520,95 +569,10 @@ export const PhysicianWorkspace: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-800 mb-2">
-                  نوع المريض (الأهلية) *
-                </label>
-                <div className="space-y-2">
-                  {(Object.keys(ELIGIBILITY_LABELS) as PatientEligibility[]).map(
-                    (eligKey) => (
-                      <label
-                        key={eligKey}
-                        className={`flex items-center gap-2 px-3 py-2 text-xs rounded-md border cursor-pointer transition-colors ${
-                          patientEligibility === eligKey
-                            ? 'border-teal-700 bg-teal-50 text-teal-900 font-medium'
-                            : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="patient_eligibility"
-                          checked={patientEligibility === eligKey}
-                          onChange={() => setPatientEligibility(eligKey)}
-                          className="text-teal-700 focus:ring-teal-700"
-                        />
-                        <span>{ELIGIBILITY_LABELS[eligKey]}</span>
-                      </label>
-                    )
-                  )}
-                </div>
-              </div>
             </div>
 
-            {/* Mandatory Alert & Fields when Patient is Visitor (غير مؤهل - زائر) */}
-            {patientEligibility === 'visitor' && (
-              <div className="p-4 bg-amber-50/80 border border-amber-300 rounded-md space-y-3">
-                <div className="flex items-start gap-2 text-xs text-amber-900">
-                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-semibold">
-                      تنبيه إلزامي: مريض غير مؤهل (زائر)
-                    </div>
-                    <div className="mt-0.5">
-                      يُلزم النظام الطبيب بإدخال بيانات التأمين/الأهلية الأساسية قبل إرسال الطلب.
-                    </div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-amber-950 mb-1">
-                      شركة التأمين / الضمان *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={insProvider}
-                      onChange={(e) => setInsProvider(e.target.value)}
-                      placeholder="مثال: بوبا العربية"
-                      className="w-full text-sm border border-amber-300 rounded-md px-3 py-1.5 bg-white focus:outline-none focus:border-teal-700"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-amber-950 mb-1">
-                      رقم البوليصة / الأهلية *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={insPolicyNumber}
-                      onChange={(e) => setInsPolicyNumber(e.target.value)}
-                      placeholder="BUPA-VIS-xxxx"
-                      className="w-full text-sm font-mono border border-amber-300 rounded-md px-3 py-1.5 bg-white focus:outline-none focus:border-teal-700"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-amber-950 mb-1">
-                      تاريخ انتهاء الوثيقة *
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={insExpiryDate}
-                      onChange={(e) => setInsExpiryDate(e.target.value)}
-                      className="w-full text-sm font-mono border border-amber-300 rounded-md px-3 py-1.5 bg-white focus:outline-none focus:border-teal-700"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Live Automatic Routing Preview */}
-            <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-md flex items-center justify-between gap-3 text-xs">
+            <div hidden={outboundStep !== 4} className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-md flex items-center justify-between gap-3 text-xs">
               <span className="text-slate-600">التوجيه التلقائي عند الإرسال:</span>
               <span className="font-semibold text-teal-800 inline-flex items-center gap-1.5">
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -616,23 +580,29 @@ export const PhysicianWorkspace: React.FC = () => {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div hidden={outboundStep !== 3} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  التخصص المطلوب
+                  القسم / التخصص المطلوب *
                 </label>
-                <input
-                  type="text"
-                  list="physician-departments-datalist"
-                  value={specialty}
-                  onChange={(e) => setSpecialty(e.target.value)}
-                  className="w-full text-sm border border-slate-200 rounded-md px-3 py-2 focus:outline-none focus:border-teal-700"
-                />
-                <datalist id="physician-departments-datalist">
+                <select
+                  required
+                  value={departmentCode}
+                  onChange={(e) => handleDepartmentChange(e.target.value)}
+                  className="w-full text-sm border border-slate-200 rounded-md px-3 py-2 bg-white focus:outline-none focus:border-teal-700"
+                >
+                  <option value="">اختر القسم / التخصص</option>
                   {departmentOptions.map((dept) => (
-                    <option key={dept.code} value={dept.nameAr} />
+                    <option key={dept.code} value={dept.code}>
+                      {dept.nameAr}
+                    </option>
                   ))}
-                </datalist>
+                </select>
+                {!departmentCode && (
+                  <p className="text-[11px] text-red-700 mt-1">
+                    اختيار القسم إلزامي لضبط نطاق رؤية الإحالة.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -672,24 +642,12 @@ export const PhysicianWorkspace: React.FC = () => {
                   القسم المطلوب
                 </label>
                 <select
-                  value={requiredBedType}
-                  onChange={(e) => {
-                    const nextWard = e.target.value;
-                    setRequiredBedType(nextWard);
-                    const matched = departmentOptions.find((d) => d.nameAr === nextWard);
-                    if (
-                      matched &&
-                      (matched.bedCategory === 'عناية' ||
-                        matched.bedCategory === 'عادي' ||
-                        matched.bedCategory === 'عزل')
-                    ) {
-                      setRequiredBedCategory(matched.bedCategory);
-                    }
-                  }}
+                  value={requiredBedWardCode}
+                  onChange={(e) => handleRequiredBedWardChange(e.target.value)}
                   className="w-full text-sm border border-slate-200 rounded-md px-3 py-2 bg-white focus:outline-none focus:border-teal-700"
                 >
                   {departmentOptions.map((dept) => (
-                    <option key={dept.code} value={dept.nameAr}>
+                    <option key={dept.code} value={dept.code}>
                       {dept.nameAr}
                     </option>
                   ))}
@@ -697,7 +655,7 @@ export const PhysicianWorkspace: React.FC = () => {
               </div>
             </div>
 
-            <div>
+            <div hidden={outboundStep !== 2}>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 التشخيص الطبي الأساسي *
               </label>
@@ -711,19 +669,8 @@ export const PhysicianWorkspace: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  العلامات الحيوية
-                </label>
-                <input
-                  type="text"
-                  value={vitals}
-                  onChange={(e) => setVitals(e.target.value)}
-                  className="w-full text-sm font-mono tabular-nums border border-slate-200 rounded-md px-3 py-2 focus:outline-none focus:border-teal-700"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
+            <div hidden={outboundStep !== 2} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2 sm:col-span-2">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">العمر</label>
                   <input
@@ -747,7 +694,7 @@ export const PhysicianWorkspace: React.FC = () => {
               </div>
             </div>
 
-            <div>
+            <div hidden={outboundStep !== 2}>
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 تفاصيل الحالة السريرية
               </label>
@@ -760,18 +707,40 @@ export const PhysicianWorkspace: React.FC = () => {
               />
             </div>
 
-            <div className="pt-2 flex justify-end">
+            <div className="pt-2 flex items-center justify-between gap-3">
               <button
-                type="submit"
-                className="px-5 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors"
+                type="button"
+                onClick={() => goToOutboundStep(outboundStep - 1)}
+                disabled={outboundStep === 1}
+                className="px-4 py-2 text-sm font-medium text-slate-700 border border-slate-200 rounded-md disabled:opacity-40"
               >
-                إرسال الإحالة الصادرة
+                السابق
               </button>
+              {outboundStep < 4 ? (
+                <button
+                  type="button"
+                  onClick={() => goToOutboundStep(outboundStep + 1)}
+                  className="px-5 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors"
+                >
+                  التالي
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors"
+                >
+                  إرسال الإحالة الصادرة
+                </button>
+              )}
             </div>
           </form>
 
-          {/* Outbound List */}
-          <div className="xl:col-span-5 bg-white border border-slate-200 rounded-lg overflow-hidden">
+          {/* Outbound tracking list: separate from the new-referral form. */}
+          <div
+            className={`xl:col-span-5 bg-white border border-slate-200 rounded-lg overflow-hidden ${
+              activeTab === 'outbound_create' ? 'hidden' : 'xl:col-span-12'
+            }`}
+          >
             <div className="px-5 py-4 border-b border-slate-200">
               <h3 className="text-sm font-semibold text-slate-900">
                 متابعة الإحالات الصادرة ({outboundReferrals.length})
@@ -840,6 +809,15 @@ export const PhysicianWorkspace: React.FC = () => {
                         setMedicalJustification(ref.servicePurchase.medicalJustification);
                         setPreferredProvider(ref.servicePurchase.preferredProvider);
                         setEstimatedDays(String(ref.servicePurchase.estimatedDays));
+                      }
+                    }}
+                    role="option"
+                    aria-selected={isSelected}
+                    tabIndex={0}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setSelectedSpRefId(ref.id);
                       }
                     }}
                     className={`p-4 cursor-pointer transition-colors ${
@@ -1001,42 +979,60 @@ export const PhysicianWorkspace: React.FC = () => {
       )}
 
       {/* Tab 3: Inbound Review (Step 2 Clinical Decision + Step 4 Post-Bed-Reservation Completion) */}
-      {activeTab === 'inbound_review' && canRespondInbound && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          <div className="xl:col-span-5 bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200">
-              <h3 className="text-sm font-semibold text-slate-900">
-                الإحالات الواردة للطبيب ({inboundQueue.length})
-              </h3>
+      {(activeTab === 'inbound_review' || activeTab === 'inbound_tracking') && canRespondInbound && (
+        <div className={`bg-white border border-slate-200 rounded-lg p-6 space-y-5 ${
+          activeTab === 'inbound_tracking' ? 'hidden' : ''
+        }`}>
+          <div className="space-y-4 pb-5 border-b border-slate-100">
+            <div>
+              <label htmlFor="physician-response-template" className="block text-xs font-semibold text-slate-900 mb-2">
+                نماذج الرد الطبي المعتمدة
+              </label>
+              <select
+                id="physician-response-template"
+                value={selectedTemplateId}
+                onChange={(event) => handleTemplateChange(event.target.value)}
+                className="w-full text-sm border border-slate-200 rounded-md px-3 py-2.5 bg-white focus:outline-none focus:border-teal-700"
+              >
+                {APPROVED_RESPONSE_TEMPLATES.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.title}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-slate-500 mt-2">
+                {APPROVED_RESPONSE_TEMPLATES.find((tpl) => tpl.id === selectedTemplateId)?.bodyText}
+              </p>
             </div>
-            <div className="divide-y divide-slate-100">
-              {inboundQueue.map((ref) => {
-                const isSelected = selectedInbound?.id === ref.id;
-                return (
-                  <div
-                    key={ref.id}
-                    onClick={() => setSelectedInboundId(ref.id)}
-                    className={`p-4 cursor-pointer transition-colors ${
-                      isSelected ? 'bg-teal-50/60' : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span className="font-mono tabular-nums font-semibold text-slate-900">
-                        {ref.id}
-                      </span>
-                      <StatusLabel status={ref.status} />
-                    </div>
-                    <div className="text-sm font-medium text-slate-900 mt-1">{ref.patientName}</div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      من {ref.sourceHospital} · {ref.specialty}
-                    </div>
-                  </div>
-                );
-              })}
+
+            <div>
+              <label htmlFor="physician-inbound-referral" className="block text-xs font-semibold text-slate-900 mb-2">
+                الإحالات الواردة للطبيب ({inboundQueue.length})
+              </label>
+              <select
+                id="physician-inbound-referral"
+                value={selectedInboundId}
+                onChange={(event) => setSelectedInboundId(event.target.value)}
+                disabled={inboundQueue.length === 0}
+                className="w-full text-sm border border-slate-200 rounded-md px-3 py-2.5 bg-white focus:outline-none focus:border-teal-700 disabled:bg-slate-50 disabled:text-slate-400"
+              >
+                {inboundQueue.length === 0 ? (
+                  <option value="">لا توجد إحالات واردة للطبيب</option>
+                ) : (
+                  inboundQueue.map((ref) => (
+                    <option key={ref.id} value={ref.id}>
+                      {ref.id} — {ref.patientName} — {ref.specialty}
+                    </option>
+                  ))
+                )}
+              </select>
+              <p className="text-xs text-slate-500 mt-2">
+                اختر الإحالة لعرض بياناتها وتطبيق نموذج الرد الطبي المعتمد عليها.
+              </p>
             </div>
           </div>
 
-          <div className="xl:col-span-7 bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+          <div className="space-y-5">
             {!selectedInbound ? (
               <div className="py-12 text-center text-sm text-slate-500">
                 اختر إحالة واردة للمراجعة السريرية.
@@ -1128,36 +1124,6 @@ export const PhysicianWorkspace: React.FC = () => {
                 ) : (
                   /* Case B: Initial Clinical Decision using Approved Templates (Step 2) */
                   <form onSubmit={handleSubmitInboundDecision} className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-900 mb-2">
-                        نماذج الرد الطبي المعتمدة
-                      </label>
-                      <div className="space-y-2">
-                        {APPROVED_RESPONSE_TEMPLATES.map((tpl) => (
-                          <label
-                            key={tpl.id}
-                            className={`flex items-start gap-2.5 p-3 border rounded-md cursor-pointer transition-colors ${
-                              selectedTemplateId === tpl.id
-                                ? 'border-teal-700 bg-teal-50/50'
-                                : 'border-slate-200 hover:bg-slate-50'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name="medical_template"
-                              checked={selectedTemplateId === tpl.id}
-                              onChange={() => handleTemplateChange(tpl.id)}
-                              className="mt-0.5 text-teal-700 focus:ring-teal-700"
-                            />
-                            <div>
-                              <div className="text-sm font-medium text-slate-900">{tpl.title}</div>
-                              <div className="text-xs text-slate-500 mt-0.5">{tpl.bodyText}</div>
-                            </div>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {(
                         [
@@ -1215,6 +1181,50 @@ export const PhysicianWorkspace: React.FC = () => {
                   </form>
                 )}
               </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'inbound_tracking' && canRespondInbound && (
+        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">متابعة الإحالات الواردة</h3>
+              <p className="text-xs text-slate-500 mt-1">عرض الحالات الواردة وحالتها الحالية دون خلطها بنموذج الرد.</p>
+            </div>
+            <span className="text-xs font-semibold text-teal-800 bg-teal-50 px-2.5 py-1 rounded-full">
+              {inboundQueue.length} معاملة
+            </span>
+          </div>
+          <div className="divide-y divide-slate-100 max-h-[680px] overflow-y-auto">
+            {inboundQueue.map((ref) => (
+              <div key={ref.id} className="p-4 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span className="font-mono tabular-nums font-semibold text-slate-900">{ref.id}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{ref.specialty}</span>
+                  </div>
+                  <div className="text-sm font-medium text-slate-900 mt-1">{ref.patientName}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">من {ref.sourceHospital}</div>
+                  <div className="mt-2"><StatusLabel status={ref.status} /></div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedInboundId(ref.id);
+                    setActiveTab('inbound_review');
+                  }}
+                  className="text-xs text-teal-700 hover:text-teal-900 inline-flex items-center gap-1 shrink-0"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>فتح للمراجعة</span>
+                </button>
+              </div>
+            ))}
+            {inboundQueue.length === 0 && (
+              <div className="p-10 text-center text-sm text-slate-500">لا توجد إحالات واردة للمتابعة حالياً.</div>
             )}
           </div>
         </div>
