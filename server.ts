@@ -737,6 +737,14 @@ export async function createApp() {
       )
         ? (body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل')
         : 'عناية';
+      const patientEligibility = ALLOWED_ELIGIBILITIES.has(
+        body.patientEligibility as PatientEligibility
+      )
+        ? (body.patientEligibility as PatientEligibility)
+        : 'eligible';
+      const outboundType = ALLOWED_OUTBOUND_TYPES.has(body.referralType as OutboundReferralType)
+        ? (body.referralType as OutboundReferralType)
+        : 'inpatient';
       const parsedAge = Number(body.age);
       const safeAge = Number.isFinite(parsedAge) && parsedAge >= 0 && parsedAge <= 130 ? Math.round(parsedAge) : 50;
 
@@ -745,6 +753,7 @@ export async function createApp() {
         ministerialNumber: String(body.ministerialNumber ?? '').trim(),
         patientName,
         nationalId: String(body.nationalId ?? '').trim() || '1065998811',
+        patientEligibility,
         mrn: String(body.mrn ?? '').trim() || `EXT-${Date.now().toString().slice(-5)}`,
         age: safeAge,
         gender,
@@ -753,6 +762,7 @@ export async function createApp() {
         clinicalSummary: String(body.clinicalSummary ?? '').trim() || diagnosis,
         vitals: String(body.vitals ?? '').trim() || 'BP 120/78 · HR 88 · SpO2 95%',
         specialty: String(body.specialty ?? '').trim() || 'غير مصنف بعد',
+        outboundType,
         requiredBedCategory,
         requiredBedType: String(body.requiredBedType ?? '').trim() || 'العناية المركزة للكبار',
         assignedPhysicianId: body.assignedPhysicianId

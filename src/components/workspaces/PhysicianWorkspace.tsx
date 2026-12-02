@@ -91,13 +91,14 @@ export const PhysicianWorkspace: React.FC = () => {
   const [age, setAge] = useState('45');
   const [gender, setGender] = useState<'ذكر' | 'أنثى'>('ذكر');
   const [outboundType, setOutboundType] = useState<OutboundReferralType>('inpatient');
-  // أهلية المريض والتأمين يحددهما المنسق/التأمين خارج نموذج الطبيب.
-  const patientEligibility: PatientEligibility = 'eligible';
+  const [patientEligibility, setPatientEligibility] = useState<PatientEligibility>('eligible');
 
   const [specialty, setSpecialty] = useState('جراحة القلب والأوعية');
   const [departmentCode, setDepartmentCode] = useState('CVS');
   const [diagnosis, setDiagnosis] = useState('');
   const [clinicalSummary, setClinicalSummary] = useState('');
+  const [visitorHealthStatus, setVisitorHealthStatus] = useState('');
+  const [ventilatorHours, setVentilatorHours] = useState('');
   const [targetHospital, setTargetHospital] = useState('مركز الأمير سلطان للقلب');
   const [requiredBedCategory, setRequiredBedCategory] = useState<'عناية' | 'عادي' | 'عزل'>('عناية');
   const [requiredBedWardCode, setRequiredBedWardCode] = useState('ICU');
@@ -237,10 +238,15 @@ export const PhysicianWorkspace: React.FC = () => {
       patientEligibility,
       basicInsurance: undefined,
       specialty,
-      departmentCode,
       diagnosis: diagnosis.trim(),
-      clinicalSummary: clinicalSummary.trim() || diagnosis.trim(),
-      vitals: '',
+      clinicalSummary:
+        patientEligibility === 'visitor' && visitorHealthStatus.trim()
+          ? `${clinicalSummary.trim() || diagnosis.trim()} — الحالة الصحية للزائر: ${visitorHealthStatus.trim()}`
+          : clinicalSummary.trim() || diagnosis.trim(),
+      vitals:
+        patientEligibility === 'visitor' && ventilatorHours.trim()
+          ? `ساعات التنفس الصناعي: ${ventilatorHours.trim()}`
+          : '',
       targetHospital: targetHospital.trim(),
       requiredBedCategory,
       requiredBedType,
@@ -254,6 +260,8 @@ export const PhysicianWorkspace: React.FC = () => {
     setNationalId('');
     setDiagnosis('');
     setClinicalSummary('');
+    setVisitorHealthStatus('');
+    setVentilatorHours('');
   };
 
   const handleSubmitServicePurchase = (e: React.FormEvent) => {
@@ -290,6 +298,10 @@ export const PhysicianWorkspace: React.FC = () => {
   const handleSubmitInboundDecision = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedInbound) return;
+    if (decision !== 'accepted' && decision !== 'accepted_with_notes' && !clinicalNotes.trim()) {
+      setValidationError('سبب الرفض أو طلب الاستكمال أو التحويل للطوارئ إلزامي.');
+      return;
+    }
     const tpl =
       APPROVED_RESPONSE_TEMPLATES.find((t) => t.id === selectedTemplateId) ??
       APPROVED_RESPONSE_TEMPLATES[0];
@@ -543,7 +555,7 @@ export const PhysicianWorkspace: React.FC = () => {
               </div>
             </div>
 
-            {/* Referral type only; patient eligibility is handled by the coordinator. */}
+            {/* Referral type and patient eligibility are recorded by the physician. */}
             <div hidden={outboundStep !== 1} className="pt-2 border-t border-slate-100">
               <div>
                 <label className="block text-xs font-semibold text-slate-800 mb-2">
@@ -567,6 +579,60 @@ export const PhysicianWorkspace: React.FC = () => {
                     )
                   )}
                 </div>
+                <label className="block text-xs font-semibold text-slate-800 mt-4 mb-2">
+                  أهلية المريض *
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    ['eligible', 'مؤهل'],
+                    ['visitor', 'زائر'],
+                    ['unknown_identity', 'هوية غير معروفة'],
+                  ] as const).map(([eligibility, label]) => (
+                    <button
+                      key={eligibility}
+                      type="button"
+                      onClick={() => setPatientEligibility(eligibility)}
+                      className={`px-3 py-2 text-xs font-medium rounded-md border transition-colors ${
+                        patientEligibility === eligibility
+                          ? 'border-teal-700 bg-teal-50 text-teal-900'
+                          : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {patientEligibility === 'visitor' && (
+                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-md border border-amber-200 bg-amber-50/50">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        الحالة الصحية للزائر *
+                      </label>
+                      <textarea
+                        required
+                        rows={2}
+                        value={visitorHealthStatus}
+                        onChange={(e) => setVisitorHealthStatus(e.target.value)}
+                        placeholder="الحالة السريرية الحالية والاحتياج العلاجي"
+                        className="w-full text-sm border border-slate-200 rounded-md p-2 focus:outline-none focus:border-teal-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        ساعات التنفس الصناعي
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={ventilatorHours}
+                        onChange={(e) => setVentilatorHours(e.target.value)}
+                        placeholder="0"
+                        className="w-full text-sm tabular-nums border border-slate-200 rounded-md px-3 py-2 focus:outline-none focus:border-teal-700"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
             </div>
@@ -1131,6 +1197,7 @@ export const PhysicianWorkspace: React.FC = () => {
                           { id: 'accepted_with_notes', label: 'قبول بملاحظات' },
                           { id: 'more_info_needed', label: 'طلب نواقص' },
                           { id: 'declined', label: 'رفض' },
+                          { id: 'emergency_evaluation', label: 'تقييم مباشر بالطوارئ' },
                         ] as const
                       ).map((opt) => (
                         <button

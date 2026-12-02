@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { CLASSIFICATION_LABELS, ELIGIBILITY_LABELS } from '../../data/mockData';
-import { CaseClassification, ReferralCase } from '../../types/rbac';
+import { CaseClassification, OutboundReferralType, PatientEligibility, ReferralCase } from '../../types/rbac';
 import { ClassificationText, DirectionText, StatusLabel } from '../shared/StatusText';
 import { ReferralDetailDrawer } from '../shared/ReferralDetailDrawer';
 
@@ -83,8 +83,17 @@ export const CoordinatorWorkspace: React.FC = () => {
   const [newInMoh, setNewInMoh] = useState('MOH-2026-884199');
   const [newInName, setNewInName] = useState('');
   const [newInNatId, setNewInNatId] = useState('');
+  const [newInAge, setNewInAge] = useState('52');
+  const [newInGender, setNewInGender] = useState<'ذكر' | 'أنثى'>('ذكر');
+  const [newInNationality, setNewInNationality] = useState('');
+  const [newInEligibility, setNewInEligibility] = useState<PatientEligibility>('eligible');
+  const [newInVisitPurpose, setNewInVisitPurpose] = useState('');
   const [newInHospital, setNewInHospital] = useState('مستشفى المجمعة العام');
   const [newInDiagnosis, setNewInDiagnosis] = useState('');
+  const [newInReferralType, setNewInReferralType] = useState<OutboundReferralType>('inpatient');
+  const [newInClinicalDetails, setNewInClinicalDetails] = useState('');
+  const [newInVentilatorHours, setNewInVentilatorHours] = useState('');
+  const [newInCoordinatorNotes, setNewInCoordinatorNotes] = useState('');
 
   const visibleReferrals = useMemo(() => {
     return state.referrals.filter((r) => {
@@ -170,18 +179,30 @@ export const CoordinatorWorkspace: React.FC = () => {
 
   const handleCreateInbound = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newInName.trim() || !newInDiagnosis.trim()) return;
+    if (!newInName.trim() || !newInDiagnosis.trim() || !newInHospital.trim()) return;
+    const identityContext = [
+      newInNationality.trim() && `الجنسية: ${newInNationality.trim()}`,
+      `نوع المريض: ${newInEligibility}`,
+      newInVisitPurpose.trim() && `غرض الزيارة: ${newInVisitPurpose.trim()}`,
+      newInCoordinatorNotes.trim() && `ملاحظات المنسق: ${newInCoordinatorNotes.trim()}`,
+    ].filter(Boolean).join(' · ');
+    const clinicalSummary = [newInDiagnosis.trim(), newInClinicalDetails.trim(), identityContext]
+      .filter(Boolean).join(' — ');
     const created = receiveExternalInboundReferral({
       ministerialNumber: newInMoh,
       patientName: newInName,
       nationalId: newInNatId || '1065998811',
-      age: 52,
-      gender: 'ذكر',
+      age: Number(newInAge) || 52,
+      gender: newInGender,
+      patientEligibility: newInEligibility,
       sourceHospital: newInHospital,
       diagnosis: newInDiagnosis,
-      clinicalSummary: newInDiagnosis,
-      vitals: 'BP 118/76 · HR 92 · SpO2 94%',
+      clinicalSummary,
+      vitals: newInVentilatorHours.trim()
+        ? `ساعات التنفس الصناعي: ${newInVentilatorHours.trim()}`
+        : 'العلامات الحيوية: غير مدخلة',
       specialty: inboundSpecialty,
+      referralType: newInReferralType,
       requiredBedCategory: inboundBedCategory,
       requiredBedType: inboundBedWard,
       assignedPhysicianId,
@@ -190,6 +211,11 @@ export const CoordinatorWorkspace: React.FC = () => {
     setShowNewInbound(false);
     setNewInName('');
     setNewInDiagnosis('');
+    setNewInClinicalDetails('');
+    setNewInCoordinatorNotes('');
+    setNewInNationality('');
+    setNewInVisitPurpose('');
+    setNewInVentilatorHours('');
     setSelectedId(created.id);
   };
 
@@ -275,11 +301,52 @@ export const CoordinatorWorkspace: React.FC = () => {
               className="text-sm border border-slate-200 rounded-md px-3 py-2"
             />
             <input
+              type="number"
+              min={0}
+              max={130}
+              required
+              value={newInAge}
+              onChange={(e) => setNewInAge(e.target.value)}
+              placeholder="العمر *"
+              className="text-sm tabular-nums border border-slate-200 rounded-md px-3 py-2"
+            />
+            <select
+              value={newInGender}
+              onChange={(e) => setNewInGender(e.target.value as 'ذكر' | 'أنثى')}
+              className="text-sm border border-slate-200 rounded-md px-3 py-2 bg-white"
+            >
+              <option value="ذكر">ذكر</option>
+              <option value="أنثى">أنثى</option>
+            </select>
+            <input
               type="text"
               value={newInNatId}
               onChange={(e) => setNewInNatId(e.target.value)}
               placeholder="رقم الهوية"
               className="text-sm font-mono border border-slate-200 rounded-md px-3 py-2"
+            />
+            <input
+              type="text"
+              value={newInNationality}
+              onChange={(e) => setNewInNationality(e.target.value)}
+              placeholder="الجنسية"
+              className="text-sm border border-slate-200 rounded-md px-3 py-2"
+            />
+            <select
+              value={newInEligibility}
+              onChange={(e) => setNewInEligibility(e.target.value as PatientEligibility)}
+              className="text-sm border border-slate-200 rounded-md px-3 py-2 bg-white"
+            >
+              <option value="eligible">مواطن / مقيم</option>
+              <option value="visitor">زائر</option>
+              <option value="unknown_identity">هوية غير معروفة</option>
+            </select>
+            <input
+              type="text"
+              value={newInVisitPurpose}
+              onChange={(e) => setNewInVisitPurpose(e.target.value)}
+              placeholder="غرض الزيارة (حج / عمرة إن وجد)"
+              className="text-sm border border-slate-200 rounded-md px-3 py-2"
             />
             <input
               type="text"
@@ -301,6 +368,39 @@ export const CoordinatorWorkspace: React.FC = () => {
               value={newInDiagnosis}
               onChange={(e) => setNewInDiagnosis(e.target.value)}
               placeholder="التشخيص وسبب التحويل *"
+              className="sm:col-span-2 text-sm border border-slate-200 rounded-md px-3 py-2"
+            />
+            <select
+              value={newInReferralType}
+              onChange={(e) => setNewInReferralType(e.target.value as OutboundReferralType)}
+              className="text-sm border border-slate-200 rounded-md px-3 py-2 bg-white"
+            >
+              <option value="life_saving">إنقاذ حياة</option>
+              <option value="emergency">طارئة</option>
+              <option value="inpatient">تنويم</option>
+              <option value="outpatient">عيادات</option>
+            </select>
+            <input
+              type="number"
+              min={0}
+              step={0.5}
+              value={newInVentilatorHours}
+              onChange={(e) => setNewInVentilatorHours(e.target.value)}
+              placeholder="ساعات التنفس الصناعي"
+              className="text-sm tabular-nums border border-slate-200 rounded-md px-3 py-2"
+            />
+            <textarea
+              rows={2}
+              value={newInClinicalDetails}
+              onChange={(e) => setNewInClinicalDetails(e.target.value)}
+              placeholder="البيانات السريرية والمرفقات أو التقارير"
+              className="sm:col-span-2 text-sm border border-slate-200 rounded-md px-3 py-2"
+            />
+            <textarea
+              rows={2}
+              value={newInCoordinatorNotes}
+              onChange={(e) => setNewInCoordinatorNotes(e.target.value)}
+              placeholder="ملاحظات المنسق والاستعجال أو طلب الاستكمال"
               className="sm:col-span-2 text-sm border border-slate-200 rounded-md px-3 py-2"
             />
           </div>

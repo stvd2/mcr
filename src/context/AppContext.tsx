@@ -104,11 +104,13 @@ export interface NewInboundInput {
   nationalId: string;
   age: number;
   gender: 'ذكر' | 'أنثى';
+  patientEligibility: PatientEligibility;
   sourceHospital: string;
   diagnosis: string;
   clinicalSummary: string;
   vitals: string;
   specialty: string;
+  referralType: OutboundReferralType;
   requiredBedCategory: 'عناية' | 'عادي' | 'عزل';
   requiredBedType: string;
   assignedPhysicianId: string;
@@ -1140,7 +1142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newRef: ReferralCase = {
       id: newId,
       direction: 'inbound',
-      patientEligibility: 'eligible',
+      patientEligibility: input.patientEligibility,
       ministerialNumber: input.ministerialNumber.trim(),
       patientName: input.patientName.trim(),
       nationalId: input.nationalId.trim(),
@@ -1155,7 +1157,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       vitals: input.vitals,
       sourceHospital: input.sourceHospital.trim(),
       targetHospital: 'مستشفانا (المركز الرئيسي)',
-      classification: 'urgent',
+      classification: input.referralType,
       status: physician ? 'pending_medical_review' : 'awaiting_coordinator_inbound_assign',
       hisPulled: true,
       requiredBedCategory: input.requiredBedCategory,
@@ -1191,6 +1193,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ministerialNumber: input.ministerialNumber.trim(),
       patientName: input.patientName.trim(),
       nationalId: input.nationalId.trim(),
+      patientEligibility: input.patientEligibility,
       mrn,
       age: input.age,
       gender: input.gender,
@@ -1199,6 +1202,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clinicalSummary: input.clinicalSummary.trim(),
       vitals: input.vitals,
       specialty: input.specialty,
+      referralType: input.referralType,
       requiredBedCategory: input.requiredBedCategory,
       requiredBedType: input.requiredBedType,
       assignedPhysicianId: physician?.id,

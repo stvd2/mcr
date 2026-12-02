@@ -1207,6 +1207,7 @@ export async function receiveExternalInboundDb(
     ministerialNumber: string;
     patientName: string;
     nationalId: string;
+    patientEligibility: PatientEligibility;
     mrn: string;
     age: number;
     gender: 'ذكر' | 'أنثى';
@@ -1215,6 +1216,7 @@ export async function receiveExternalInboundDb(
     clinicalSummary: string;
     vitals: string;
     specialty: string;
+    outboundType: OutboundReferralType;
     requiredBedCategory: 'عناية' | 'عادي' | 'عزل';
     requiredBedType: string;
     assignedPhysicianId?: string;
@@ -1234,7 +1236,8 @@ export async function receiveExternalInboundDb(
       .values({
         refCode: payload.refCode,
         direction: 'in',
-        patientEligibility: 'eligible',
+        patientEligibility: payload.patientEligibility,
+        outboundType: payload.outboundType,
         ministerialNumber: payload.ministerialNumber,
         patientName: payload.patientName,
         nationalId: payload.nationalId,
@@ -1249,7 +1252,7 @@ export async function receiveExternalInboundDb(
         vitals: payload.vitals,
         sourceHospital: payload.sourceHospital,
         targetHospital: 'مستشفانا (المركز الرئيسي)',
-        classification: 'urgent',
+        classification: payload.outboundType,
         status,
         hisPulled: true,
         requiredBedCategory: payload.requiredBedCategory,

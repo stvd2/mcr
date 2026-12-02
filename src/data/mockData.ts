@@ -57,7 +57,7 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     id: 'create_outbound_referral',
     labelAr: 'إنشاء الإحالات الصادرة وإدخال بياناتها',
     categoryAr: 'الإجراءات السريرية',
-    descriptionAr: 'فتح طلبات إحالة صادرة وتحديد نوع الإحالة وأهلية المريض.',
+    descriptionAr: 'فتح طلبات إحالة صادرة وإدخال بيانات المريض والتخصص وسبب الإحالة، مع التفاصيل الطبية الإضافية للحالات الزائرة.',
   },
   {
     id: 'manage_service_purchase',
@@ -136,8 +136,8 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
 export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
   medical_director: {
     id: 'medical_director',
-    nameAr: 'المدير الطبي',
-    shortDescAr: 'لوحة تحكم شاملة تعرض رسوماً بيانية وإحصائيات حية للإحالات والأسرّة المتبقية.',
+    nameAr: 'المدير',
+    shortDescAr: 'الإشراف العام وتطبيق السياسات، بما في ذلك النطاق الجغرافي وأنواع المستشفيات المعتمدة، مع متابعة الإحصائيات الشاملة.',
     defaultRoute: 'director_dashboard',
     permissions: [
       'view_executive_dashboard',
@@ -148,7 +148,7 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
   coordinator: {
     id: 'coordinator',
     nameAr: 'المنسق',
-    shortDescAr: 'الوصول للصادر والوارد، تصنيف الحالات، سحب بيانات HIS والتحقق من الوثيقة، إدخال الرقم الوزاري، والمتابعة حتى الإغلاق.',
+    shortDescAr: 'حلقة الوصل المركزية: استقبال الطلبات المكتملة، إصدار رقم الوزارة المعتمد، ومتابعة التنسيق مع الجهات الخارجية حتى الإغلاق.',
     defaultRoute: 'coordinator_hub',
     permissions: [
       'view_outbound_referrals',
@@ -164,7 +164,7 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
   physician: {
     id: 'physician',
     nameAr: 'الطبيب',
-    shortDescAr: 'إنشاء الإحالات الصادرة، اعتماد نموذج شراء الخدمة بعد التأمين، والرد السريري على الوارد وإكمال الإجراءات بعد حجز السرير.',
+    shortDescAr: 'تسجيل بيانات المريض الأساسية والتخصص وسبب الإحالة، وإضافة التفاصيل الطبية للزائر، ثم تعبئة نموذج شراء الخدمة عند اعتذار المستشفيات الحكومية.',
     defaultRoute: 'physician_desk',
     permissions: [
       'view_outbound_referrals',
@@ -177,7 +177,7 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
   bed_manager: {
     id: 'bed_manager',
     nameAr: 'إدارة الأسرّة',
-    shortDescAr: 'التحقق من السرير للصادر والوارد: التسكين والإغلاق الداخلي أو التحويل التلقائي، والحجز المبدئي ثم تأكيد التسكين الفعلي.',
+    shortDescAr: 'الاختصاص الحصري بحالات الطوارئ والتنويم: مراجعة توفر الأسرة، تأكيد القبول أو تسجيل الرفض لبدء مسار شراء الخدمة.',
     defaultRoute: 'bed_management',
     permissions: [
       'view_outbound_referrals',
@@ -192,6 +192,13 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
     shortDescAr: 'تسجيل بيانات DRG وأكواد التأمين ورموز ICD فقط ثم حفظ وإعادة المعاملة للطبيب لتعبئة شراء الخدمة.',
     defaultRoute: 'insurance_coding',
     permissions: ['edit_insurance_coding'],
+  },
+  ambulance_manager: {
+    id: 'ambulance_manager',
+    nameAr: 'مسؤول النقل الإسعافي',
+    shortDescAr: 'متابعة الإحالات المقبولة للنقل الإسعافي وتسجيل حالة النقل وبيانات الفرقة والمركبة.',
+    defaultRoute: 'ambulance_transport',
+    permissions: ['view_ambulance_transport', 'manage_ambulance_transfers'],
   },
   sys_admin: {
     id: 'sys_admin',

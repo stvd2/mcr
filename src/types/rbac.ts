@@ -124,7 +124,8 @@ export type MedicalDecisionType =
   | 'accepted'
   | 'accepted_with_notes'
   | 'declined'
-  | 'more_info_needed';
+  | 'more_info_needed'
+  | 'emergency_evaluation';
 
 export interface MedicalResponseDetails {
   templateId: string;
