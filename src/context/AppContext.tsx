@@ -20,7 +20,12 @@ import {
   updateProfile,
   User as FirebaseUser,
 } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase';
+import {
+  auth,
+  firebaseConfigError,
+  firebaseProjectId,
+  googleAuthProvider,
+} from '../lib/firebase';
 import {
   DEFAULT_ROLES,
   HIS_DIRECTORY,
@@ -466,8 +471,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (sessionGeneration !== authSessionGenerationRef.current) return;
 
       if (!res.ok) {
+        const errorBody = (await res.json().catch(() => null)) as { error?: string } | null;
         setAuthStatus('unauthenticated');
-        setAuthError('تعذر التحقق من صلاحية الحساب في الخادم، يرجى إعادة المحاولة.');
+        setAuthError(
+          errorBody?.error || 'تعذر التحقق من صلاحية الحساب في الخادم، يرجى إعادة المحاولة.'
+        );
         return;
       }
 
@@ -519,24 +527,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   useEffect(() => {
-    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
-      void syncSessionWithBackend(fbUser);
-    });
-    const unsubToken = onIdTokenChanged(auth, async (fbUser) => {
-      firebaseUserRef.current = fbUser;
-      if (fbUser) {
-        try {
-          tokenRef.current = await fbUser.getIdToken();
-        } catch {
-          // Ignore token refresh transient issues
-        }
-      } else {
-        tokenRef.current = null;
+    let cancelled = false;
+    let unsubscribeAuth = () => {};
+    let unsubscribeToken = () => {};
+
+    const startFirebaseSession = async () => {
+      if (firebaseConfigError || !auth || !googleAuthProvider || !firebaseProjectId) {
+        setAuthStatus('unauthenticated');
+        setAuthError(
+          firebaseConfigError ||
+            'إعداد Firebase للمعاينة غير صالح. تم إيقاف تسجيل الدخول لحماية البيئة.'
+        );
+        return;
       }
-    });
+
+      try {
+        const response = await fetch(
+          `/api/health?firebaseProjectId=${encodeURIComponent(firebaseProjectId)}`
+        );
+        const health = (await response.json().catch(() => null)) as {
+          firebaseProjectMatch?: boolean;
+          error?: string;
+        } | null;
+        if (cancelled) return;
+        if (!response.ok || health?.firebaseProjectMatch !== true) {
+          setAuthStatus('unauthenticated');
+          setAuthError(
+            health?.error ||
+              'إعداد Firebase للواجهة والخادم غير متطابق. تم إيقاف تسجيل الدخول في المعاينة.'
+          );
+          return;
+        }
+
+        unsubscribeAuth = onAuthStateChanged(auth, (fbUser) => {
+          void syncSessionWithBackend(fbUser);
+        });
+        unsubscribeToken = onIdTokenChanged(auth, async (fbUser) => {
+          firebaseUserRef.current = fbUser;
+          if (fbUser) {
+            try {
+              tokenRef.current = await fbUser.getIdToken();
+            } catch {
+              // Ignore token refresh transient issues
+            }
+          } else {
+            tokenRef.current = null;
+          }
+        });
+      } catch {
+        if (!cancelled) {
+          setAuthStatus('unauthenticated');
+          setAuthError('تعذر التحقق من إعداد Firebase في المعاينة. تم إيقاف تسجيل الدخول.');
+        }
+      }
+    };
+
+    void startFirebaseSession();
     return () => {
-      unsubAuth();
-      unsubToken();
+      cancelled = true;
+      unsubscribeAuth();
+      unsubscribeToken();
     };
   }, [syncSessionWithBackend]);
 
@@ -554,6 +604,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const signInWithGoogle = async () => {
     setAuthError(null);
+    if (!auth || !googleAuthProvider || firebaseConfigError) {
+      setAuthError(firebaseConfigError || 'إعداد Firebase غير صالح؛ تم إيقاف تسجيل الدخول.');
+      return;
+    }
     try {
       await setPersistence(auth, browserLocalPersistence).catch(() => {});
       const cred = await signInWithPopup(auth, googleAuthProvider);
@@ -569,6 +623,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     rememberMe: boolean
   ): Promise<boolean> => {
     setAuthError(null);
+    if (!auth || firebaseConfigError) {
+      setAuthError(firebaseConfigError || 'إعداد Firebase غير صالح؛ تم إيقاف تسجيل الدخول.');
+      return false;
+    }
     try {
       await setPersistence(
         auth,
@@ -591,6 +649,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     requestedRole: RoleId;
   }): Promise<boolean> => {
     setAuthError(null);
+    if (!auth || firebaseConfigError) {
+      setAuthError(firebaseConfigError || 'إعداد Firebase غير صالح؛ تم إيقاف إنشاء الحساب.');
+      return false;
+    }
     try {
       await setPersistence(auth, browserLocalPersistence).catch(() => {});
       const cred = await createUserWithEmailAndPassword(
@@ -629,6 +691,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetPasswordWithEmail = async (email: string): Promise<boolean> => {
     setAuthError(null);
+    if (!auth || firebaseConfigError) {
+      setAuthError(firebaseConfigError || 'إعداد Firebase غير صالح؛ تم إيقاف العملية.');
+      return false;
+    }
     try {
       await sendPasswordResetEmail(auth, email.trim());
       return true;
@@ -640,6 +706,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const signOutUser = async () => {
     setAuthError(null);
+    if (!auth) {
+      setAuthStatus('unauthenticated');
+      return;
+    }
     try {
       await signOut(auth);
       tokenRef.current = null;

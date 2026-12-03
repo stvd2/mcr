@@ -3,6 +3,10 @@ import express from 'express';
 import path from 'path';
 import { eq } from 'drizzle-orm';
 import { AuthRequest, requireApproved, requireAuth } from './src/middleware/auth.ts';
+import {
+  firebaseAdminConfigError,
+  firebaseAdminProjectId,
+} from './src/lib/firebase-admin.ts';
 import { db } from './src/db/index.ts';
 import { users } from './src/db/schema.ts';
 import { isReferralAcceptedForAmbulance } from './src/utils/ambulance.ts';
@@ -194,8 +198,26 @@ export async function createApp() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '10mb' }));
 
-  app.get('/api/health', (_req, res) => {
-    res.status(200).json({ ok: true });
+  app.get('/api/health', (req, res) => {
+    const requestedFirebaseProjectId =
+      typeof req.query.firebaseProjectId === 'string' ? req.query.firebaseProjectId.trim() : '';
+    const firebaseProjectMatch =
+      Boolean(firebaseAdminProjectId) &&
+      !firebaseAdminConfigError &&
+      Boolean(requestedFirebaseProjectId) &&
+      requestedFirebaseProjectId === firebaseAdminProjectId;
+
+    if (firebaseAdminConfigError || (requestedFirebaseProjectId && !firebaseProjectMatch)) {
+      return res.status(503).json({
+        ok: false,
+        firebaseProjectMatch: false,
+        error:
+          firebaseAdminConfigError ||
+          'إعداد Firebase للواجهة والخادم غير متطابق في بيئة المعاينة.',
+      });
+    }
+
+    return res.status(200).json({ ok: true, firebaseProjectMatch });
   });
 
   // 1. Auth Session & Pending Registration Endpoints

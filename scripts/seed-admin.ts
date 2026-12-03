@@ -54,6 +54,12 @@ async function upsertUser(firebaseUser: {
 }
 
 async function main() {
+  if (!adminAuth) {
+    throw new Error(
+      'إعداد Firebase Admin غير مكتمل. شغّل seed-admin فقط بعد توفير FIREBASE_PROJECT_ID وFIREBASE_CLIENT_EMAIL وFIREBASE_PRIVATE_KEY.'
+    );
+  }
+
   if (!syncOnly) {
     let firebaseUser;
     try {
