@@ -24,11 +24,6 @@ import { auth, googleAuthProvider } from '../lib/firebase';
 import {
   DEFAULT_ROLES,
   HIS_DIRECTORY,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_BEDS,
-  INITIAL_REFERRALS,
-  INITIAL_SETTINGS,
-  INITIAL_USERS,
 } from '../data/mockData';
 import {
   AmbulanceTransferRecord,
@@ -251,17 +246,41 @@ interface AppContextValue {
     ambulanceTeam?: string;
     driverOrParamedic?: string;
     dispatchNotes?: string;
+    departedAtText?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
 }
 
+const EMPTY_SETTINGS: SystemSettings = {
+  hospitalName: '',
+  hisEndpointUrl: '',
+  hisAutoSync: false,
+  ministerialPrefix: '',
+  lifeSavingSlaMinutes: 0,
+  emergencySlaMinutes: 0,
+  bedHoldMinutes: 0,
+  strictInsuranceLock: false,
+};
+
+const ANONYMOUS_USER: ExtendedUserAccount = {
+  id: '__anonymous__',
+  uid: '__anonymous__',
+  fullName: 'مستخدم غير مصادق',
+  username: '',
+  email: '',
+  roleId: 'physician',
+  department: '',
+  active: false,
+  lastActive: '',
+};
+
 const INITIAL_STATE: AppState = {
-  activeUserId: 'usr-1',
+  activeUserId: ANONYMOUS_USER.id,
   roles: DEFAULT_ROLES,
-  users: INITIAL_USERS.map((u) => ({ ...u, approvalStatus: 'approved' as const })),
-  referrals: INITIAL_REFERRALS,
-  beds: INITIAL_BEDS,
-  settings: INITIAL_SETTINGS,
-  auditLogs: INITIAL_AUDIT_LOGS,
+  users: [],
+  referrals: [],
+  beds: [],
+  settings: EMPTY_SETTINGS,
+  auditLogs: [],
   departments: [],
   hospitals: [],
   notifications: [],
@@ -321,7 +340,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const activeUser: ExtendedUserAccount =
     authUser && authUser.roleId !== 'sys_admin'
       ? authUser
-      : state.users.find((u) => u.id === state.activeUserId) ?? authUser ?? state.users[0];
+      : state.users.find((u) => u.id === state.activeUserId) ?? authUser ?? ANONYMOUS_USER;
   const activeRole =
     state.roles[activeUser.roleId] ?? DEFAULT_ROLES[activeUser.roleId] ?? DEFAULT_ROLES.physician;
   const canSwitchRoles = authUser?.roleId === 'sys_admin';
@@ -805,10 +824,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ref.id === referralId
           ? {
               ...ref,
-              status: 'closed_internal' as const,
-              assignedBedId: targetBed.id,
-              assignedWard: targetBed.ward,
-              closureReason: `تم تسكين المريض على السرير ${targetBed.bedNumber} (${targetBed.ward}) وإغلاق الإحالة داخلياً.`,
+                status: 'awaiting_coordinator_his' as const,
+                assignedBedId: targetBed.id,
+                assignedWard: targetBed.ward,
+                closureReason: undefined,
               updatedAt: `2026-11-29 ${t}`,
               timeline: [
                 ...ref.timeline,
@@ -817,7 +836,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   timestamp: t,
                   actorName: activeUser.fullName,
                   actorRole: activeUser.roleId,
-                  action: `توفر السرير ${targetBed.bedNumber} — تسكين المريض وإغلاق الإحالة داخلياً`,
+                  action: `تأكيد توفر السرير ${targetBed.bedNumber} — تحويل الإحالة مباشرة إلى المنسق لإصدار الرقم الوزاري`,
                 },
               ],
             }
@@ -830,7 +849,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         referrals,
         auditLogs: appendAudit(
           prev.auditLogs,
-          `تسكين داخلي على ${targetBed.bedNumber} وإغلاق الإحالة ${referralId} داخلياً`,
+          `تأكيد توفر السرير ${targetBed.bedNumber} وتحويل الإحالة ${referralId} مباشرة إلى المنسق`,
           referralId
         ),
       };
@@ -849,12 +868,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!targetRef) return prev;
 
       const isVisitor = targetRef.patientEligibility === 'visitor';
-      const nextStatus: ReferralStatus = isVisitor
-        ? 'routed_to_insurance'
-        : 'awaiting_coordinator_his';
+      const nextStatus: ReferralStatus = 'routed_to_insurance';
       const routeMsg = isVisitor
         ? 'عدم توفر سرير (مريض زائر) — تحويل آلي إلى التأمين'
-        : 'عدم توفر سرير (مريض مؤهل / غير زائر) — تحويل مباشر إلى المنسق';
+        : 'عدم توفر سرير (مريض غير زائر) — حفظ السبب وتحويل المعاملة إلى DRG قبل الرقم الوزاري';
 
       const referrals = prev.referrals.map((ref) =>
         ref.id === referralId
@@ -902,7 +919,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ref.id === referralId
           ? {
               ...ref,
-              status: 'awaiting_physician_service_purchase',
+              status: ref.patientEligibility !== 'visitor' && ref.noBedReason?.trim()
+                ? 'awaiting_coordinator_his'
+                : 'awaiting_physician_service_purchase',
               insuranceCoding: {
                 ...coding,
                 codedBy: activeUser.fullName,
@@ -917,7 +936,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   timestamp: t,
                   actorName: activeUser.fullName,
                   actorRole: activeUser.roleId,
-                  action: `تسجيل DRG (${coding.drgCode}) وكود التأمين وICD وإعادة المعاملة للطبيب لشراء الخدمة`,
+                  action: ref.patientEligibility !== 'visitor' && ref.noBedReason?.trim()
+                    ? `تسجيل DRG (${coding.drgCode}) وإرسال المعاملة للمنسق لإصدار الرقم الوزاري`
+                    : `تسجيل DRG (${coding.drgCode}) وكود التأمين وICD وإعادة المعاملة للطبيب لشراء الخدمة`,
                 },
               ],
             }
@@ -1845,6 +1866,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ambulanceTeam?: string;
       driverOrParamedic?: string;
       dispatchNotes?: string;
+      departedAtText?: string;
     }): Promise<{ ok: boolean; error?: string }> => {
       if (
         input.transferStatus === 'not_transferred' &&
@@ -1871,12 +1893,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           referralRefCode: input.refCode,
           transferStatus: input.transferStatus,
           nonTransferReason: cleanReason,
-          ambulanceTeam: input.ambulanceTeam?.trim() || existing?.ambulanceTeam,
+          ambulanceTeam:
+            input.transferStatus === 'not_transferred'
+              ? undefined
+              : input.ambulanceTeam?.trim() || existing?.ambulanceTeam,
           driverOrParamedic:
-            input.driverOrParamedic?.trim() || existing?.driverOrParamedic,
+            input.transferStatus === 'not_transferred'
+              ? undefined
+              : input.driverOrParamedic?.trim() || existing?.driverOrParamedic,
           dispatchNotes: input.dispatchNotes?.trim() || existing?.dispatchNotes,
           dispatchedBy: existing?.dispatchedBy ?? activeUser.fullName,
-          dispatchedAtText: existing?.dispatchedAtText ?? t,
+          decisionRecordedAtText:
+            existing && existing.transferStatus === input.transferStatus
+              ? existing.decisionRecordedAtText ?? t
+              : t,
+          departedAtText:
+            input.transferStatus === 'transferred'
+              ? input.departedAtText?.trim() || existing?.departedAtText
+              : undefined,
           updatedBy: activeUser.fullName,
           updatedAtText: t,
         };
@@ -1927,9 +1961,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             refCode: input.refCode,
             transferStatus: input.transferStatus,
             nonTransferReason: cleanReason ?? '',
-            ambulanceTeam: input.ambulanceTeam?.trim() ?? '',
-            driverOrParamedic: input.driverOrParamedic?.trim() ?? '',
+            ...(input.transferStatus === 'not_transferred'
+              ? {}
+              : {
+                  ambulanceTeam: input.ambulanceTeam?.trim() ?? '',
+                  driverOrParamedic: input.driverOrParamedic?.trim() ?? '',
+                }),
             dispatchNotes: input.dispatchNotes?.trim() ?? '',
+            departedAtText:
+              input.transferStatus === 'transferred' ? input.departedAtText?.trim() ?? '' : '',
           }),
         });
         if (!res.ok) {

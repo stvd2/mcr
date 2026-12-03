@@ -20,11 +20,6 @@ import {
 } from './schema.ts';
 import {
   DEFAULT_ROLES,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_BEDS,
-  INITIAL_REFERRALS,
-  INITIAL_SETTINGS,
-  INITIAL_USERS,
 } from '../data/mockData.ts';
 import { isReferralAcceptedForAmbulance } from '../utils/ambulance.ts';
 import {
@@ -138,323 +133,13 @@ export async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
 
 let seededPromise: Promise<void> | null = null;
 
-function isProductionRuntime(): boolean {
-  return process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
-}
-
+/**
+ * Production data is never seeded implicitly. Existing rows are read and
+ * updated normally; provisioning belongs to an explicit migration/bootstrap
+ * operation outside the request lifecycle.
+ */
 export async function ensureSeeded(): Promise<void> {
-  if (seededPromise) return seededPromise;
-
-  // Demo data must never be inserted implicitly by a production request.
-  // Production data is provisioned through an explicit, reviewed migration/bootstrap step.
-  if (isProductionRuntime()) return;
-
-  seededPromise = (async () => {
-    try {
-      const existingDepts = await withTransientRetry(() =>
-        db.select().from(departments).limit(1)
-      );
-      if (existingDepts.length > 0) return;
-
-      // 1. Seed Departments
-      const deptRows = await db
-        .insert(departments)
-        .values([
-          { code: 'ICU', nameAr: 'العناية المركزة للكبار', bedCategory: 'عناية' },
-          { code: 'CCU', nameAr: 'عناية القلب', bedCategory: 'عناية' },
-          { code: 'NICU', nameAr: 'عناية حديثي الولادة', bedCategory: 'عناية' },
-          { code: 'SRG', nameAr: 'قسم الجراحة العامة', bedCategory: 'عادي' },
-          { code: 'MED', nameAr: 'قسم الباطنية', bedCategory: 'عادي' },
-          { code: 'ISO', nameAr: 'وحدة العزل التنفسي', bedCategory: 'عزل' },
-        ])
-        .onConflictDoNothing()
-        .returning();
-
-      const deptMap = new Map<string, number>();
-      deptRows.forEach((d) => deptMap.set(d.code, d.id));
-
-      // 2. Seed Hospitals
-      await db
-        .insert(hospitals)
-        .values([
-          {
-            code: 'HSP-MAIN',
-            nameAr: 'مستشفانا (المركز الرئيسي)',
-            city: 'الرياض',
-            isLocal: true,
-          },
-          {
-            code: 'HSP-PSCC',
-            nameAr: 'مركز الأمير سلطان للقلب',
-            city: 'الرياض',
-            isLocal: false,
-          },
-          {
-            code: 'HSP-KFMC',
-            nameAr: 'مدينة الملك فهد الطبية',
-            city: 'الرياض',
-            isLocal: false,
-          },
-          {
-            code: 'HSP-KSMC',
-            nameAr: 'مدينة الملك سعود الطبية',
-            city: 'الرياض',
-            isLocal: false,
-          },
-          {
-            code: 'HSP-HMG',
-            nameAr: 'مستشفى الدكتور سليمان الحبيب التخصصي',
-            city: 'الرياض',
-            isLocal: false,
-          },
-          {
-            code: 'HSP-KHARJ',
-            nameAr: 'مستشفى الخرج العام',
-            city: 'الخرج',
-            isLocal: false,
-          },
-        ])
-        .onConflictDoNothing();
-
-      // 3. Seed Role Permissions
-      for (const roleKey of Object.keys(DEFAULT_ROLES) as RoleId[]) {
-        await db
-          .insert(rolePermissions)
-          .values({
-            roleId: roleKey,
-            permissionsJson: DEFAULT_ROLES[roleKey].permissions,
-          })
-          .onConflictDoNothing();
-      }
-
-      // 4. Seed System Settings
-      const existingSettings = await db.select().from(systemSettings).limit(1);
-      if (existingSettings.length === 0) {
-        await db.insert(systemSettings).values(INITIAL_SETTINGS);
-      }
-
-      // 5. Seed Initial Staff Users + 1 Pending Registration Request for System Admin approval screen
-      for (const u of INITIAL_USERS) {
-        await db
-          .insert(users)
-          .values({
-            uid: `seed-${u.id}`,
-            fullName: u.fullName,
-            username: u.username,
-            email: u.email,
-            role: roleIdToDbRole(u.roleId),
-            department: u.department,
-            requestedRole: roleIdToDbRole(u.roleId),
-            approvalStatus: 'approved',
-            active: u.active,
-            lastActive: u.lastActive,
-          })
-          .onConflictDoNothing();
-      }
-
-      // Sample pending registration request so Admin sees the approval queue immediately
-      await db
-        .insert(users)
-        .values({
-          uid: 'seed-pending-1',
-          fullName: 'د. عبدالعزيز بن حمد التميمي',
-          username: 'a.altamimi',
-          email: 'a.altamimi@hospital.med.sa',
-          role: 'doctor',
-          department: 'قسم الجراحة العامة',
-          requestedRole: 'doctor',
-          approvalStatus: 'pending',
-          active: false,
-          lastActive: 'طلب تسجيل جديد',
-        })
-        .onConflictDoNothing();
-
-      // 6. Seed Beds
-      for (const b of INITIAL_BEDS) {
-        await db
-          .insert(beds)
-          .values({
-            bedKey: b.id,
-            bedNumber: b.bedNumber,
-            departmentId: deptMap.get(b.wardCode) ?? null,
-            ward: b.ward,
-            wardCode: b.wardCode,
-            bedCategory: b.bedCategory,
-            bedType: b.bedType,
-            status: b.status,
-            patientName: b.patientName ?? null,
-            referralRefCode: b.referralId ?? null,
-            updatedAtText: b.updatedAt,
-          })
-          .onConflictDoNothing();
-      }
-
-      // 7. Seed Referrals + Billing + Medical Responses + Events
-      for (const r of INITIAL_REFERRALS) {
-        const insertedRef = await db
-          .insert(referrals)
-          .values({
-            refCode: r.id,
-            direction: r.direction === 'outbound' ? 'out' : 'in',
-            outboundType: r.outboundType ?? null,
-            patientEligibility: r.patientEligibility,
-            basicInsuranceJson: r.basicInsurance ?? null,
-            ministerialNumber: r.ministerialNumber ?? null,
-            patientName: r.patientName,
-            nationalId: r.nationalId,
-            mrn: r.mrn,
-            age: r.age,
-            gender: r.gender,
-            specialty: r.specialty,
-            assignedPhysicianId: r.assignedPhysicianId ?? null,
-            assignedPhysicianName: r.assignedPhysicianName ?? null,
-            diagnosis: r.diagnosis,
-            clinicalSummary: r.clinicalSummary,
-            vitals: r.vitals,
-            sourceHospital: r.sourceHospital,
-            targetHospital: r.targetHospital,
-            classification: r.classification,
-            status: r.status,
-            hisPulled: r.hisPulled,
-            hisNotes: r.hisNotes ?? null,
-            eligibilityVerified: r.eligibilityVerified ?? false,
-            policyExpiryDate: r.policyExpiryDate ?? null,
-            requiredBedCategory: r.requiredBedCategory ?? null,
-            requiredBedType: r.requiredBedType,
-            assignedBedId: r.assignedBedId ?? null,
-            assignedWard: r.assignedWard ?? null,
-            noBedReason: r.noBedReason ?? null,
-            inboundClinicalCompleted: r.inboundClinicalCompleted ?? false,
-            inboundClinicalCompletionNotes: r.inboundClinicalCompletionNotes ?? null,
-            physicianNotifiedReady: r.physicianNotifiedReady ?? false,
-            closureReason: r.closureReason ?? null,
-            createdBy: r.createdBy,
-            createdAtText: r.createdAt,
-            updatedAtText: r.updatedAt,
-          })
-          .onConflictDoNothing()
-          .returning();
-
-        const refRow = insertedRef[0];
-        if (!refRow) continue;
-
-        if (r.insuranceCoding || r.servicePurchase) {
-          await db.insert(referralBilling).values({
-            referralId: refRow.id,
-            drgCode: r.insuranceCoding?.drgCode ?? null,
-            drgDescription: r.insuranceCoding?.drgDescription ?? null,
-            insuranceCode: r.insuranceCoding?.insuranceCode ?? null,
-            insuranceProvider: r.insuranceCoding?.insuranceProvider ?? null,
-            icdCodesJson: r.insuranceCoding?.icdCodes ?? null,
-            codedBy: r.insuranceCoding?.codedBy ?? null,
-            codedAt: r.insuranceCoding?.codedAt ?? null,
-            sentToPhysician: r.insuranceCoding?.sentToPhysician ?? false,
-            isServicePurchase: r.servicePurchase?.isServicePurchase ?? false,
-            serviceCode: r.servicePurchase?.serviceCode ?? null,
-            serviceDescription: r.servicePurchase?.serviceDescription ?? null,
-            medicalJustification: r.servicePurchase?.medicalJustification ?? null,
-            preferredProvider: r.servicePurchase?.preferredProvider ?? null,
-            estimatedDays: r.servicePurchase?.estimatedDays ?? 0,
-            completedByPhysician: r.servicePurchase?.completedByPhysician ?? false,
-            completedAt: r.servicePurchase?.completedAt ?? null,
-          });
-        }
-
-        if (r.medicalResponse) {
-          await db.insert(medicalResponses).values({
-            referralId: refRow.id,
-            templateId: r.medicalResponse.templateId,
-            templateTitle: r.medicalResponse.templateTitle,
-            mcrFormCode: 'MCR20290',
-            decision: r.medicalResponse.decision,
-            serviceType: r.specialty,
-            clinicalNotes: r.medicalResponse.clinicalNotes,
-            respondedBy: r.medicalResponse.respondedBy,
-            respondedAt: r.medicalResponse.respondedAt,
-          });
-        }
-
-        for (const ev of r.timeline) {
-          await db.insert(referralEvents).values({
-            referralId: refRow.id,
-            eventKey: ev.id,
-            timestampText: ev.timestamp,
-            actorName: ev.actorName,
-            actorRole: ev.actorRole,
-            action: ev.action,
-            details: ev.details ?? null,
-          });
-        }
-
-        // Seed restricted chat sample for REF-1041 & REF-1050
-        if (r.id === 'REF-1041') {
-          await db.insert(referralMessages).values({
-            referralId: refRow.id,
-            senderUid: 'seed-usr-3',
-            senderName: 'د. طارق بن خالد الدوسري',
-            senderRole: 'physician',
-            specialtyScope: r.specialty,
-            messageText: 'الحالة عاجلة وتحتاج تأكيد توفر سرير في عناية القلب أو البدء بالتنسيق.',
-            createdAtText: '08:15',
-          });
-        }
-      }
-
-      // 8. Seed Audit Logs
-      for (const log of INITIAL_AUDIT_LOGS) {
-        await db.insert(auditLogs).values({
-          logKey: log.id,
-          timestampText: log.timestamp,
-          userId: log.userId,
-          userName: log.userName,
-          roleId: log.roleId,
-          action: log.action,
-          targetId: log.targetId ?? null,
-        });
-      }
-
-      // 9. Seed Initial Notifications
-      await db.insert(notifications).values([
-        {
-          targetRole: 'bed_manager',
-          referralRefCode: 'REF-1041',
-          title: 'إحالة صادرة بانتظار فحص الأسرّة',
-          message: 'الحالة REF-1041 (طارئة · مؤهل) موجّهة لإدارة الأسرّة للتحقق من توفر السرير.',
-          isRead: false,
-          createdAtText: '08:10',
-        },
-        {
-          targetRole: 'insurance',
-          referralRefCode: 'REF-1045',
-          title: 'معاملة زائر محولة للتأمين',
-          message: 'المعاملة REF-1045 بانتظار تسجيل رموز DRG والتأمين وICD.',
-          isRead: false,
-          createdAtText: '08:55',
-        },
-        {
-          targetRole: 'physician',
-          referralRefCode: 'REF-1044',
-          title: 'معاملة عائدة من التأمين لشراء الخدمة',
-          message: 'أكمل التأمين الترميز للمعاملة REF-1044، بانتظار تعبئة نموذج شراء الخدمة.',
-          isRead: false,
-          createdAtText: '09:15',
-        },
-        {
-          targetRole: 'coordinator',
-          referralRefCode: 'REF-1049',
-          title: 'إحالة واردة جديدة',
-          message: 'وصلت إحالة واردة جديدة REF-1049 بانتظار تصنيف التخصص وتعيين الطبيب.',
-          isRead: false,
-          createdAtText: '09:50',
-        },
-      ]);
-    } catch (error) {
-      seededPromise = null;
-      console.error('Database seeding failed:', error);
-      throw new Error('تعذر تهيئة بيانات قاعدة البيانات.', { cause: error });
-    }
-  })();
-
+  if (!seededPromise) seededPromise = Promise.resolve();
   return seededPromise;
 }
 
@@ -643,6 +328,17 @@ export async function getFullBootstrapState() {
       };
     });
 
+const EMPTY_SETTINGS: SystemSettings = {
+      hospitalName: '',
+      hisEndpointUrl: '',
+      hisAutoSync: false,
+      ministerialPrefix: '',
+      lifeSavingSlaMinutes: 0,
+      emergencySlaMinutes: 0,
+      bedHoldMinutes: 0,
+      strictInsuranceLock: false,
+    };
+
     const settings: SystemSettings = settingsRows[0]
       ? {
           hospitalName: settingsRows[0].hospitalName,
@@ -654,7 +350,7 @@ export async function getFullBootstrapState() {
           bedHoldMinutes: settingsRows[0].bedHoldMinutes,
           strictInsuranceLock: settingsRows[0].strictInsuranceLock,
         }
-      : INITIAL_SETTINGS;
+      : EMPTY_SETTINGS;
 
     const mappedLogs: AuditLogEntry[] = auditRows.map((a) => ({
       id: a.logKey,
@@ -700,7 +396,8 @@ export async function getFullBootstrapState() {
       driverOrParamedic: a.driverOrParamedic ?? undefined,
       dispatchNotes: a.dispatchNotes ?? undefined,
       dispatchedBy: a.dispatchedBy,
-      dispatchedAtText: a.dispatchedAtText,
+      decisionRecordedAtText: a.decisionRecordedAtText ?? a.dispatchedAtText,
+      departedAtText: a.departedAtText ?? undefined,
       updatedBy: a.updatedBy,
       updatedAtText: a.updatedAtText,
     }));
@@ -874,16 +571,16 @@ export async function assignOutboundBedAndCloseInternalDb(
       status: 'confirmed',
       requestedBy: refRow.createdBy,
       resolvedBy: actorName,
-      notes: `تسكين داخلي وإغلاق الإحالة داخلياً على ${bedRow.bedNumber}`,
+      notes: `تأكيد توفر السرير ${bedRow.bedNumber} وتحويل الإحالة للمنسق لإصدار الرقم الوزاري`,
     });
 
     await db
       .update(referrals)
       .set({
-        status: 'closed_internal',
+        status: 'awaiting_coordinator_his',
         assignedBedId: bedRow.bedKey,
         assignedWard: bedRow.ward,
-        closureReason: `تم تسكين المريض على السرير ${bedRow.bedNumber} (${bedRow.ward}) وإغلاق الإحالة داخلياً.`,
+        closureReason: null,
         updatedAtText: `2026-11-29 ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
@@ -893,7 +590,14 @@ export async function assignOutboundBedAndCloseInternalDb(
       refCode,
       actorName,
       actorRole,
-      `توفر السرير ${bedRow.bedNumber} — تسكين المريض وإغلاق الإحالة داخلياً`
+      `تأكيد توفر السرير ${bedRow.bedNumber} — تحويل الإحالة مباشرة إلى المنسق لإصدار الرقم الوزاري`
+    );
+
+    await createNotification(
+      'coordinator',
+      refCode,
+      'إحالة بانتظار الرقم الوزاري',
+      `${refCode}: تم تأكيد توفر السرير، ويمكن للمنسق إصدار الرقم الوزاري دون المرور بترميز DRG.`
     );
   } catch (error) {
     console.error('assignOutboundBedAndCloseInternalDb error:', error);
@@ -911,14 +615,13 @@ export async function routeOutboundNoBedDb(
     const t = nowTimeStr();
     const refRow = await getReferralRowByCode(refCode);
     if (!refRow) throw new Error('الإحالة غير موجودة.');
+    if (!reason.trim()) throw new Error('سبب عدم توفر السرير إلزامي.');
 
     const isVisitor = refRow.patientEligibility === 'visitor';
-    const nextStatus: ReferralStatus = isVisitor
-      ? 'routed_to_insurance'
-      : 'awaiting_coordinator_his';
+    const nextStatus: ReferralStatus = 'routed_to_insurance';
     const actionMsg = isVisitor
       ? 'عدم توفر سرير (مريض زائر) — تحويل آلي إلى التأمين'
-      : 'عدم توفر سرير (مريض مؤهل / غير زائر) — تحويل مباشر إلى المنسق';
+      : 'عدم توفر سرير (مريض غير زائر) — حفظ السبب وتحويل المعاملة إلى DRG قبل الرقم الوزاري';
 
     await db
       .update(referrals)
@@ -941,9 +644,9 @@ export async function routeOutboundNoBedDb(
     await recordEventAndAudit(refRow.id, refCode, actorName, actorRole, actionMsg, reason);
 
     await createNotification(
-      isVisitor ? 'insurance' : 'coordinator',
+      'insurance',
       refCode,
-      isVisitor ? 'معاملة زائر محولة للتأمين' : 'معاملة محولة للمنسق (عدم توفر سرير)',
+      isVisitor ? 'معاملة زائر محولة للتأمين' : 'معاملة غير زائر محولة إلى DRG',
       `${refCode}: ${actionMsg}`
     );
   } catch (error) {
@@ -968,6 +671,11 @@ export async function submitInsuranceCodingDb(
     const t = nowTimeStr();
     const refRow = await getReferralRowByCode(refCode);
     if (!refRow) throw new Error('الإحالة غير موجودة.');
+    const directDrg = refRow.patientEligibility !== 'visitor' && Boolean(refRow.noBedReason?.trim());
+    if (!coding.drgCode.trim()) throw new Error('رمز DRG مطلوب.');
+    if (!directDrg && (!coding.insuranceCode.trim() || coding.icdCodes.length === 0)) {
+      throw new Error('كود التأمين وICD مطلوبان لمسار الزائر/التأمين.');
+    }
 
     await db
       .insert(referralBilling)
@@ -975,31 +683,31 @@ export async function submitInsuranceCodingDb(
         referralId: refRow.id,
         drgCode: coding.drgCode,
         drgDescription: coding.drgDescription,
-        insuranceCode: coding.insuranceCode,
-        insuranceProvider: coding.insuranceProvider,
-        icdCodesJson: coding.icdCodes,
+        insuranceCode: directDrg ? null : coding.insuranceCode,
+        insuranceProvider: directDrg ? null : coding.insuranceProvider,
+        icdCodesJson: directDrg ? [] : coding.icdCodes,
         codedBy: actorName,
         codedAt: t,
-        sentToPhysician: true,
+        sentToPhysician: !directDrg,
       })
       .onConflictDoUpdate({
         target: referralBilling.referralId,
         set: {
           drgCode: coding.drgCode,
           drgDescription: coding.drgDescription,
-          insuranceCode: coding.insuranceCode,
-          insuranceProvider: coding.insuranceProvider,
-          icdCodesJson: coding.icdCodes,
+          insuranceCode: directDrg ? null : coding.insuranceCode,
+          insuranceProvider: directDrg ? null : coding.insuranceProvider,
+          icdCodesJson: directDrg ? [] : coding.icdCodes,
           codedBy: actorName,
           codedAt: t,
-          sentToPhysician: true,
+          sentToPhysician: !directDrg,
         },
       });
 
     await db
       .update(referrals)
       .set({
-        status: 'awaiting_physician_service_purchase',
+        status: directDrg ? 'awaiting_coordinator_his' : 'awaiting_physician_service_purchase',
         updatedAtText: `2026-11-29 ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
@@ -1009,14 +717,18 @@ export async function submitInsuranceCodingDb(
       refCode,
       actorName,
       actorRole,
-      `تسجيل DRG (${coding.drgCode}) وكود التأمين وICD وإعادة المعاملة للطبيب لشراء الخدمة`
+      directDrg
+        ? `تسجيل DRG (${coding.drgCode}) وإرسال المعاملة للمنسق لإصدار الرقم الوزاري`
+        : `تسجيل DRG (${coding.drgCode}) وكود التأمين وICD وإعادة المعاملة للطبيب لشراء الخدمة`
     );
 
     await createNotification(
-      'physician',
+      directDrg ? 'coordinator' : 'physician',
       refCode,
-      'معاملة عائدة من التأمين لشراء الخدمة',
-      `أكمل قسم التأمين الترميز للمعاملة ${refCode}، يرجى تعبئة نموذج شراء الخدمة.`
+      directDrg ? 'ترميز DRG مكتمل — بانتظار المنسق' : 'معاملة عائدة من التأمين لشراء الخدمة',
+      directDrg
+        ? `اكتمل ترميز DRG للمعاملة ${refCode}، يرجى إصدار الرقم الوزاري.`
+        : `أكمل قسم التأمين الترميز للمعاملة ${refCode}، يرجى تعبئة نموذج شراء الخدمة.`
     );
   } catch (error) {
     console.error('submitInsuranceCodingDb error:', error);
@@ -1137,6 +849,12 @@ export async function issueMinisterialNumberDb(
     const t = nowTimeStr();
     const refRow = await getReferralRowByCode(refCode);
     if (!refRow) throw new Error('الإحالة غير موجودة.');
+    if (refRow.direction === 'out' && refRow.patientEligibility !== 'visitor' && refRow.noBedReason?.trim()) {
+      const billingRows = await db.select().from(referralBilling).where(eq(referralBilling.referralId, refRow.id)).limit(1);
+      if (!billingRows[0]?.drgCode?.trim() || refRow.status !== 'awaiting_coordinator_his') {
+        throw new Error('لا يمكن إصدار الرقم الوزاري قبل اكتمال ترميز DRG للحالة التي لا يتوفر لها سرير.');
+      }
+    }
 
     const nextStatus =
       refRow.direction === 'out' ? 'pending_receiving_hospital' : refRow.status;
@@ -2106,6 +1824,7 @@ export async function upsertAmbulanceTransferDb(
     ambulanceTeam?: string;
     driverOrParamedic?: string;
     dispatchNotes?: string;
+    departedAtText?: string;
   },
   actorName: string,
   actorRole: RoleId
@@ -2166,11 +1885,24 @@ export async function upsertAmbulanceTransferDb(
           referralRefCode: refRow.refCode,
           transferStatus: payload.transferStatus,
           nonTransferReason: cleanReason,
-          ambulanceTeam: payload.ambulanceTeam?.trim() || null,
-          driverOrParamedic: payload.driverOrParamedic?.trim() || null,
+          ambulanceTeam:
+            payload.transferStatus === 'not_transferred'
+              ? null
+              : payload.ambulanceTeam?.trim() || null,
+          driverOrParamedic:
+            payload.transferStatus === 'not_transferred'
+              ? null
+              : payload.driverOrParamedic?.trim() || null,
           dispatchNotes: payload.dispatchNotes?.trim() || null,
           dispatchedBy: existing?.dispatchedBy ?? actorName,
           dispatchedAtText: existing?.dispatchedAtText ?? t,
+          decisionRecordedAtText:
+            existing && existing.transferStatus === payload.transferStatus
+              ? existing.decisionRecordedAtText ?? t
+              : t,
+          departedAtText: payload.transferStatus === 'transferred'
+            ? payload.departedAtText?.trim() || existing?.departedAtText || null
+            : null,
           updatedBy: actorName,
           updatedAtText: t,
         })
@@ -2180,17 +1912,29 @@ export async function upsertAmbulanceTransferDb(
             transferStatus: payload.transferStatus,
             nonTransferReason: cleanReason,
             ambulanceTeam:
-              payload.ambulanceTeam !== undefined
+              payload.transferStatus === 'not_transferred'
+                ? null
+                : payload.ambulanceTeam !== undefined
                 ? payload.ambulanceTeam.trim() || null
                 : existing?.ambulanceTeam ?? null,
             driverOrParamedic:
-              payload.driverOrParamedic !== undefined
+              payload.transferStatus === 'not_transferred'
+                ? null
+                : payload.driverOrParamedic !== undefined
                 ? payload.driverOrParamedic.trim() || null
                 : existing?.driverOrParamedic ?? null,
             dispatchNotes:
               payload.dispatchNotes !== undefined
                 ? payload.dispatchNotes.trim() || null
                 : existing?.dispatchNotes ?? null,
+            decisionRecordedAtText:
+              existing && existing.transferStatus === payload.transferStatus
+                ? existing.decisionRecordedAtText ?? t
+                : t,
+            departedAtText:
+              payload.transferStatus === 'transferred'
+                ? payload.departedAtText?.trim() || existing?.departedAtText || null
+                : null,
             updatedBy: actorName,
             updatedAtText: t,
           },
@@ -2286,7 +2030,8 @@ export async function upsertAmbulanceTransferDb(
       driverOrParamedic: saved.driverOrParamedic ?? undefined,
       dispatchNotes: saved.dispatchNotes ?? undefined,
       dispatchedBy: saved.dispatchedBy,
-      dispatchedAtText: saved.dispatchedAtText,
+      decisionRecordedAtText: saved.decisionRecordedAtText,
+      departedAtText: saved.departedAtText ?? undefined,
       updatedBy: saved.updatedBy,
       updatedAtText: saved.updatedAtText,
     };

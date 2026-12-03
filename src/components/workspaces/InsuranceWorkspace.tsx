@@ -25,15 +25,14 @@ export const InsuranceWorkspace: React.FC = () => {
   const activeCase =
     insuranceCases.find((r) => r.id === selectedId) ?? insuranceCases[0] ?? null;
 
-  const [drgCode, setDrgCode] = useState<string>(DRG_CATALOG[0].code);
-  const [drgDescription, setDrgDescription] = useState<string>(DRG_CATALOG[0].desc);
-  const [insuranceProvider, setInsuranceProvider] = useState<string>(
-    activeCase?.basicInsurance?.providerName ?? 'بوبا العربية للتأمين التعاوني'
+  const [drgCode, setDrgCode] = useState<string>('');
+  const [drgDescription, setDrgDescription] = useState<string>('');
+  const [insuranceProvider, setInsuranceProvider] = useState<string>('');
+  const [insuranceCode, setInsuranceCode] = useState<string>('');
+  const [icdCodes, setIcdCodes] = useState<string[]>([]);
+  const isDirectDrgCase = Boolean(
+    activeCase && activeCase.patientEligibility !== 'visitor' && activeCase.noBedReason?.trim()
   );
-  const [insuranceCode, setInsuranceCode] = useState<string>(
-    activeCase?.basicInsurance?.policyNumber ?? 'INS-AUTH-2026-4410'
-  );
-  const [icdCodes, setIcdCodes] = useState<string[]>(['I21.0']);
   const [customIcd, setCustomIcd] = useState<string>('');
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
@@ -48,16 +47,11 @@ export const InsuranceWorkspace: React.FC = () => {
       setInsuranceCode(found.insuranceCoding.insuranceCode);
       setIcdCodes(found.insuranceCoding.icdCodes);
     } else {
-      setDrgCode(DRG_CATALOG[0].code);
-      setDrgDescription(DRG_CATALOG[0].desc);
-      setInsuranceProvider(
-        found?.basicInsurance?.providerName ?? 'بوبا العربية للتأمين التعاوني'
-      );
-      setInsuranceCode(
-        found?.basicInsurance?.policyNumber ??
-          `INS-AUTH-2026-${Math.floor(1000 + Math.random() * 8999)}`
-      );
-      setIcdCodes(['I21.0']);
+      setDrgCode('');
+      setDrgDescription('');
+      setInsuranceProvider('');
+      setInsuranceCode('');
+      setIcdCodes([]);
     }
   };
 
@@ -81,18 +75,20 @@ export const InsuranceWorkspace: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCase || !canEditInsurance) return;
-    if (!drgCode.trim() || !insuranceCode.trim() || icdCodes.length === 0) return;
+    if (!drgCode.trim() || (!isDirectDrgCase && (!insuranceCode.trim() || icdCodes.length === 0))) return;
 
     submitInsuranceCoding(activeCase.id, {
       drgCode: drgCode.trim(),
       drgDescription: drgDescription.trim(),
-      insuranceCode: insuranceCode.trim(),
-      insuranceProvider: insuranceProvider.trim(),
-      icdCodes,
+      insuranceCode: isDirectDrgCase ? '' : insuranceCode.trim(),
+      insuranceProvider: isDirectDrgCase ? '' : insuranceProvider.trim(),
+      icdCodes: isDirectDrgCase ? [] : icdCodes,
     });
 
     setSavedNotice(
-      `تم حفظ DRG (${drgCode}) وكود التأمين وICD وإعادة المعاملة ${activeCase.id} إلى الطبيب لتعبئة واعتماد نموذج شراء الخدمة.`
+      isDirectDrgCase
+        ? `تم حفظ رمز DRG (${drgCode}) وإرسال المعاملة ${activeCase.id} إلى المنسق لإصدار الرقم الوزاري.`
+        : `تم حفظ DRG (${drgCode}) وكود التأمين وICD وإعادة المعاملة ${activeCase.id} إلى الطبيب لتعبئة واعتماد نموذج شراء الخدمة.`
     );
   };
 
@@ -269,6 +265,7 @@ export const InsuranceWorkspace: React.FC = () => {
                 </div>
               </div>
 
+              {!isDirectDrgCase && <>
               {/* 2. Insurance Code */}
               <div className="space-y-3 pb-4 border-b border-slate-100">
                 <div className="text-sm font-semibold text-slate-900">2. كود التأمين</div>
@@ -370,15 +367,16 @@ export const InsuranceWorkspace: React.FC = () => {
                   ))}
                 </div>
               </div>
+              </>}
 
               <div className="pt-4 border-t border-slate-200 flex justify-end">
                 <button
                   type="submit"
-                  disabled={!canEditInsurance || icdCodes.length === 0}
+                  disabled={!canEditInsurance || !drgCode.trim() || (!isDirectDrgCase && icdCodes.length === 0)}
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors disabled:bg-slate-200 disabled:text-slate-500"
                 >
                   <Send className="w-4 h-4" />
-                  <span>حفظ وإرسال المعاملة للطبيب (لتعبئة شراء الخدمة)</span>
+                  <span>{isDirectDrgCase ? 'حفظ DRG وإرسال المعاملة للمنسق' : 'حفظ وإرسال المعاملة للطبيب (لتعبئة شراء الخدمة)'}</span>
                 </button>
               </div>
             </>

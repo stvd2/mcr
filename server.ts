@@ -561,10 +561,8 @@ export async function createApp() {
           ? body.icdCodes.map((c) => String(c).trim()).filter(Boolean)
           : [];
 
-        if (!drgCode || !insuranceCode || icdCodes.length === 0) {
-          return res.status(400).json({
-            error: 'يرجى إدخال رمز DRG وكود التأمين ورمز ICD واحد على الأقل.',
-          });
+        if (!drgCode) {
+          return res.status(400).json({ error: 'يرجى إدخال رمز DRG.' });
         }
         await submitInsuranceCodingDb(
           String(req.params.refCode),
@@ -981,6 +979,7 @@ export async function createApp() {
       const ambulanceTeam = String(body.ambulanceTeam ?? '').trim();
       const driverOrParamedic = String(body.driverOrParamedic ?? '').trim();
       const dispatchNotes = String(body.dispatchNotes ?? '').trim();
+      const departedAtText = String(body.departedAtText ?? '').trim();
 
       if (!refCode || !ALLOWED_AMBULANCE_STATUSES.has(transferStatus)) {
         return res.status(400).json({ error: 'بيانات الإحالة أو حالة النقل الإسعافي غير صالحة.' });
@@ -1000,6 +999,7 @@ export async function createApp() {
           ambulanceTeam,
           driverOrParamedic,
           dispatchNotes,
+          departedAtText: departedAtText || undefined,
         },
         actor.effectiveName,
         actor.effectiveRole

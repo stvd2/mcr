@@ -261,7 +261,9 @@ export const ambulanceTransfers = pgTable('ambulance_transfers', {
   driverOrParamedic: text('driver_or_paramedic'),
   dispatchNotes: text('dispatch_notes'),
   dispatchedBy: text('dispatched_by').notNull(),
-  dispatchedAtText: text('dispatched_at_text').notNull(),
+  dispatchedAtText: text('dispatched_at_text').notNull(), // legacy alias retained for existing databases; equals decision time
+  decisionRecordedAtText: text('decision_recorded_at_text').notNull(),
+  departedAtText: text('departed_at_text'),
   updatedBy: text('updated_by').notNull(),
   updatedAtText: text('updated_at_text').notNull(),
   createdAt: timestamp('created_at').defaultNow(),

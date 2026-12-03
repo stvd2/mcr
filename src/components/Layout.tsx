@@ -25,6 +25,7 @@ export type WorkspaceRoute =
   | 'physician_desk'
   | 'bed_management'
   | 'ambulance_transport'
+  | 'drg_coding'
   | 'insurance_coding'
   | 'system_admin';
 
@@ -111,6 +112,12 @@ export const Layout: React.FC<LayoutProps> = ({
           hasPermission('view_outbound_referrals') ||
           hasPermission('view_inbound_referrals') ||
           hasPermission('close_referral'),
+      },
+      {
+        id: 'drg_coding',
+        label: 'ترميز DRG',
+        icon: ShieldCheck,
+        visible: hasPermission('edit_insurance_coding'),
       },
       {
         id: 'insurance_coding',
