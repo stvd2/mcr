@@ -140,7 +140,7 @@ export const InsuranceWorkspace: React.FC = () => {
         <div className="xl:col-span-5 bg-white border border-slate-200 rounded-lg overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200">
             <h2 className="text-sm font-semibold text-slate-900">
-              معاملات الزوار / غير المؤهلين المحالة للتأمين ({insuranceCases.length})
+              طلبات ترميز DRG والتأمين ({insuranceCases.length})
             </h2>
           </div>
 

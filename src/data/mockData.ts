@@ -136,8 +136,8 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
 export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
   medical_director: {
     id: 'medical_director',
-    nameAr: 'المدير',
-    shortDescAr: 'الإشراف العام وتطبيق السياسات، بما في ذلك النطاق الجغرافي وأنواع المستشفيات المعتمدة، مع متابعة الإحصائيات الشاملة.',
+    nameAr: 'المدير الطبي',
+    shortDescAr: 'إعداد مسارات المستشفيات ومتابعة الإحالات ومؤشرات الأسرّة وتأكيد إشعارات النقل ضمن نطاق الصلاحيات.',
     defaultRoute: 'director_dashboard',
     permissions: [
       'view_executive_dashboard',
@@ -188,15 +188,15 @@ export const DEFAULT_ROLES: Record<RoleId, RoleDefinition> = {
   },
   insurance: {
     id: 'insurance',
-    nameAr: 'التأمين',
-    shortDescAr: 'تسجيل بيانات DRG وأكواد التأمين ورموز ICD فقط ثم حفظ وإعادة المعاملة للطبيب لتعبئة شراء الخدمة.',
-    defaultRoute: 'insurance_coding',
+    nameAr: 'ترميز DRG والتأمين',
+    shortDescAr: 'مراجعة الملخص السريري وتسجيل رمز DRG وأكواد التأمين وICD ثم إعادة المعاملة للطبيب عند انطباق ذلك.',
+    defaultRoute: 'drg_coding',
     permissions: ['edit_insurance_coding'],
   },
   ambulance_manager: {
     id: 'ambulance_manager',
-    nameAr: 'مسؤول النقل الإسعافي',
-    shortDescAr: 'متابعة الإحالات المقبولة للنقل الإسعافي وتسجيل حالة النقل وبيانات الفرقة والمركبة.',
+    nameAr: 'النقل الإسعافي',
+    shortDescAr: 'متابعة الحالات المؤهلة والمفعّلة للنقل الإسعافي وتوثيق بدء النقل أو عدمه والتسليم.',
     defaultRoute: 'ambulance_transport',
     permissions: ['view_ambulance_transport', 'manage_ambulance_transfers'],
   },

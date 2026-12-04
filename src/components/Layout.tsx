@@ -73,13 +73,13 @@ export const Layout: React.FC<LayoutProps> = ({
     }[] = [
       {
         id: 'director_dashboard',
-        label: 'لوحة المدير الطبي',
+        label: 'المدير الطبي · لوحة المتابعة',
         icon: Activity,
         visible: hasPermission('view_executive_dashboard'),
       },
       {
         id: 'coordinator_hub',
-        label: 'مكتب تنسيق الإحالات',
+        label: 'المنسق · الوارد والرقم الوزاري',
         icon: GitCompareArrows,
         visible:
           hasPermission('classify_referrals') ||
@@ -89,7 +89,7 @@ export const Layout: React.FC<LayoutProps> = ({
       },
       {
         id: 'physician_desk',
-        label: 'المكتب السريري للطبيب',
+        label: 'الطبيب · الصادر والوارد',
         icon: Stethoscope,
         visible:
           hasPermission('create_outbound_referral') ||
@@ -115,13 +115,7 @@ export const Layout: React.FC<LayoutProps> = ({
       },
       {
         id: 'drg_coding',
-        label: 'ترميز DRG',
-        icon: ShieldCheck,
-        visible: hasPermission('edit_insurance_coding'),
-      },
-      {
-        id: 'insurance_coding',
-        label: 'الترميز الطبي والتأمين',
+        label: 'ترميز DRG والتأمين',
         icon: ShieldCheck,
         visible: hasPermission('edit_insurance_coding'),
       },
@@ -196,7 +190,7 @@ export const Layout: React.FC<LayoutProps> = ({
       <aside className="hidden lg:flex lg:w-66 lg:shrink-0 flex-col bg-white border-l border-slate-200 print:hidden">
         <div className="h-16 px-5 border-b border-slate-200 flex items-center">
           <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            بوابة الإحالات الطبية
+            وَصْل
           </span>
         </div>
 
@@ -259,7 +253,7 @@ export const Layout: React.FC<LayoutProps> = ({
           <div className="p-4 border-t border-slate-200 bg-slate-50/70 space-y-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
               <UserCheck className="w-3.5 h-3.5 text-teal-700" />
-              <span>معاينة الأدوار الستة</span>
+              <span>معاينة الأدوار السبعة</span>
             </div>
             <div className="grid grid-cols-1 gap-1">
               {ROLE_ORDER.map((rid, index) => {
@@ -310,7 +304,7 @@ export const Layout: React.FC<LayoutProps> = ({
         <div className="fixed inset-0 z-50 lg:hidden flex bg-slate-900/40 print:hidden">
           <div className="w-72 bg-white h-full border-l border-slate-200 flex flex-col">
             <div className="h-14 px-4 border-b border-slate-200 flex items-center justify-between">
-              <span className="font-bold text-slate-900">بوابة الإحالات الطبية</span>
+              <span className="font-bold text-slate-900">وَصْل · الإحالات الطبية</span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -356,7 +350,7 @@ export const Layout: React.FC<LayoutProps> = ({
               {canSwitchRoles && (
                 <div className="pt-4 mt-4 border-t border-slate-200 space-y-1">
                   <div className="px-2 text-xs font-semibold text-slate-500">
-                    معاينة الأدوار الستة
+                    معاينة الأدوار السبعة
                   </div>
                   {ROLE_ORDER.map((rid) => (
                     <button
