@@ -722,6 +722,7 @@ export async function submitInsuranceCodingDb(
         codedBy: actorName,
         codedAt: t,
         sentToPhysician: !directDrg,
+        estimatedDays: null,
       })
       .onConflictDoUpdate({
         target: referralBilling.referralId,
@@ -734,6 +735,7 @@ export async function submitInsuranceCodingDb(
           codedBy: actorName,
           codedAt: t,
           sentToPhysician: !directDrg,
+          estimatedDays: null,
         },
       });
 
@@ -1101,6 +1103,7 @@ export async function submitMedicalResponseDb(
       referralId: refRow.id,
       templateId: response.templateId,
       templateTitle: response.templateTitle,
+      mcrFormCode: null,
       decision: response.decision,
       serviceType: refRow.specialty,
       clinicalNotes: response.clinicalNotes,
