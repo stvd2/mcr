@@ -25,13 +25,13 @@ import {
   confirmActualBedPlacementDb,
   createOutboundReferralDb,
   getAttachmentWithReferralDb,
+  getConfiguredHospitalNameDb,
   getFullBootstrapState,
   getReferralMessagesAndAttachmentsDb,
   hasRolePermissionDb,
   issueMinisterialNumberDb,
   markNotificationsReadDb,
   postReferralMessageDb,
-  pullHisDataDb,
   receiveExternalInboundDb,
   reserveBedForInboundDb,
   returnInboundNoBedDb,
@@ -253,20 +253,19 @@ export async function createApp() {
         department?: string;
         requestedRole?: RoleId;
       };
+      const requestedDepartment = department?.trim() ?? '';
 
-      if (!fullName || !fullName.trim()) {
-        return res.status(400).json({ error: 'يرجى إدخال الاسم الكامل.' });
+      if (!fullName?.trim() || !requestedDepartment || !requestedRole || !ALLOWED_ROLE_IDS.has(requestedRole)) {
+        return res.status(400).json({ error: 'يرجى إدخال الاسم والقسم والدور المطلوب.' });
       }
 
-      const mappedRequestedRole = requestedRole
-        ? roleIdToDbRole(requestedRole)
-        : 'doctor';
+      const mappedRequestedRole = roleIdToDbRole(requestedRole);
 
       const updated = await db
         .update(users)
         .set({
           fullName: fullName.trim(),
-          department: department?.trim() || 'القسم الطبي',
+          department: requestedDepartment,
           requestedRole: mappedRequestedRole,
           lastActive: 'بانتظار اعتماد مدير النظام',
         })
@@ -431,6 +430,15 @@ export async function createApp() {
       const nationalId = String(body.nationalId ?? '').trim();
       const mrn = String(body.mrn ?? '').trim();
       const diagnosis = String(body.diagnosis ?? '').trim();
+      const clinicalSummary = String(body.clinicalSummary ?? '').trim();
+      const sourceHospital = await getConfiguredHospitalNameDb();
+      const targetHospital = String(body.targetHospital ?? '').trim();
+      const specialty = String(body.specialty ?? '').trim();
+      const requiredBedType = String(body.requiredBedType ?? '').trim();
+      const gender = body.gender as 'ذكر' | 'أنثى';
+      const requiredBedCategory = body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل';
+      const ageText = String(body.age ?? '').trim();
+      const parsedAge = Number(ageText);
 
       if (
         !ALLOWED_OUTBOUND_TYPES.has(outboundType) ||
@@ -438,9 +446,14 @@ export async function createApp() {
       ) {
         return res.status(400).json({ error: 'نوع الإحالة أو أهلية المريض غير صالحة.' });
       }
-      if (!patientName || !nationalId || !mrn || !diagnosis) {
+      if (!patientName || !nationalId || !mrn || !diagnosis || !sourceHospital ||
+          !targetHospital || !specialty || !requiredBedType || !ageText ||
+          !ALLOWED_GENDERS.has(gender) ||
+          !ALLOWED_BED_CATEGORIES.has(requiredBedCategory) ||
+          !Number.isFinite(parsedAge) || parsedAge < 0 || parsedAge > 130 ||
+          !/^REF-[A-Za-z0-9_-]{3,24}$/.test(String(body.refCode ?? '').trim())) {
         return res.status(400).json({
-          error: 'يرجى تعبئة رقم الملف الطبي واسم المريض ورقم الهوية والتشخيص.',
+          error: 'يرجى إدخال بيانات المريض والتشخيص والمنشأتين والتخصص والسرير دون قيم افتراضية.',
         });
       }
 
@@ -468,40 +481,25 @@ export async function createApp() {
 
       // Compute routing authoritatively on the server; ignore any client-supplied status or assignment fields
       const routing = computeOutboundInitialRoutingServer(outboundType, patientEligibility);
-      const rawRefCode = String(body.refCode ?? '').trim();
-      const safeRefCode = /^REF-[A-Za-z0-9_-]{3,24}$/.test(rawRefCode)
-        ? rawRefCode
-        : `REF-${Date.now().toString().slice(-6)}`;
-
-      const gender = ALLOWED_GENDERS.has(body.gender as 'ذكر' | 'أنثى')
-        ? (body.gender as 'ذكر' | 'أنثى')
-        : 'ذكر';
-      const requiredBedCategory = ALLOWED_BED_CATEGORIES.has(
-        body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل'
-      )
-        ? (body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل')
-        : 'عناية';
-
-      const parsedAge = Number(body.age);
-      const safeAge = Number.isFinite(parsedAge) && parsedAge >= 0 && parsedAge <= 130 ? Math.round(parsedAge) : 40;
 
       const whitelistedPayload = {
-        refCode: safeRefCode,
+        refCode: String(body.refCode).trim(),
         outboundType,
         patientEligibility,
         basicInsurance,
         patientName,
         nationalId,
         mrn,
-        age: safeAge,
+        age: Math.round(parsedAge),
         gender,
-        specialty: String(body.specialty ?? '').trim() || 'الطب العام',
+        specialty,
         diagnosis,
-        clinicalSummary: String(body.clinicalSummary ?? '').trim() || diagnosis,
-        vitals: String(body.vitals ?? '').trim() || 'BP 120/80 · HR 80 · SpO2 98%',
-        targetHospital: String(body.targetHospital ?? '').trim() || 'مستشفى الإحالة التخصصي',
+        clinicalSummary,
+        vitals: String(body.vitals ?? '').trim(),
+        sourceHospital,
+        targetHospital,
         requiredBedCategory,
-        requiredBedType: String(body.requiredBedType ?? '').trim() || 'العناية المركزة للكبار',
+        requiredBedType,
         status: routing.status,
         destinationLabel: routing.destinationLabel,
       };
@@ -619,10 +617,10 @@ export async function createApp() {
         const medicalJustification = String(body.medicalJustification ?? '').trim();
         const preferredProvider = String(body.preferredProvider ?? '').trim();
         const parsedDays = Number(body.estimatedDays);
-        const estimatedDays =
-          Number.isFinite(parsedDays) && parsedDays >= 1 && parsedDays <= 180
-            ? Math.round(parsedDays)
-            : 4;
+        if (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 90) {
+          return res.status(400).json({ error: 'أدخل مدة تقديرية فعلية من يوم إلى 90 يوماً.' });
+        }
+        const estimatedDays = Math.round(parsedDays);
 
         if (!serviceCode || !serviceDescription || !medicalJustification) {
           return res.status(400).json({
@@ -656,24 +654,9 @@ export async function createApp() {
     requireAuth,
     requireApproved,
     async (req: AuthRequest, res) => {
-      try {
-        const actor = resolveActor(req);
-        if (!(await ensurePermission(actor, ['pull_his_data'], res))) return;
-        const body = (req.body ?? {}) as Record<string, unknown>;
-        await pullHisDataDb(
-          String(req.params.refCode),
-          {
-            eligibilityVerified: Boolean(body.eligibilityVerified),
-            policyExpiryDate: String(body.policyExpiryDate ?? '').trim() || '2027-06-30',
-            notes: String(body.notes ?? '').trim(),
-          },
-          actor.effectiveName,
-          actor.effectiveRole
-        );
-        res.json({ ok: true });
-      } catch (error: any) {
-        res.status(500).json({ error: error?.message || 'تعذر سحب بيانات HIS.' });
-      }
+      const actor = resolveActor(req);
+      if (!(await ensurePermission(actor, ['pull_his_data'], res))) return;
+      res.status(503).json({ error: 'تكامل HIS غير موصول؛ لم يتم تعديل بيانات الإحالة.' });
     }
   );
 
@@ -688,8 +671,8 @@ export async function createApp() {
         const body = (req.body ?? {}) as Record<string, unknown>;
         const ministerialNumber = String(body.ministerialNumber ?? '').trim();
         const targetHospital = String(body.targetHospital ?? '').trim();
-        if (!ministerialNumber) {
-          return res.status(400).json({ error: 'يرجى إدخال الرقم الوزاري الصادر.' });
+        if (!ministerialNumber || !targetHospital) {
+          return res.status(400).json({ error: 'يرجى إدخال الرقم الوزاري الصادر والمستشفى المستقبِل.' });
         }
         await issueMinisterialNumberDb(
           String(req.params.refCode),
@@ -738,59 +721,48 @@ export async function createApp() {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const patientName = String(body.patientName ?? '').trim();
       const diagnosis = String(body.diagnosis ?? '').trim();
+      const clinicalSummary = String(body.clinicalSummary ?? '').trim();
       const sourceHospital = String(body.sourceHospital ?? '').trim();
-      if (!patientName || !diagnosis || !sourceHospital) {
-        return res.status(400).json({
-          error: 'يرجى إدخال اسم المريض والمستشفى المرسل والتشخيص.',
-        });
+      const ministerialNumber = String(body.ministerialNumber ?? '').trim();
+      const targetHospital = await getConfiguredHospitalNameDb();
+      const nationalId = String(body.nationalId ?? '').trim();
+      const mrn = String(body.mrn ?? '').trim();
+      const gender = body.gender as 'ذكر' | 'أنثى';
+      const patientEligibility = body.patientEligibility as PatientEligibility;
+      const outboundType = body.referralType as OutboundReferralType;
+      const rawBedCategory = String(body.requiredBedCategory ?? '').trim();
+      const parsedAge = Number(body.age);
+      const refCode = String(body.refCode ?? '').trim();
+      if (!/^REF-[A-Za-z0-9_-]{3,24}$/.test(refCode) || !patientName || !diagnosis ||
+          !sourceHospital || !ministerialNumber || !targetHospital || !String(body.age ?? '').trim() ||
+          !ALLOWED_GENDERS.has(gender) || !ALLOWED_ELIGIBILITIES.has(patientEligibility) ||
+          !ALLOWED_OUTBOUND_TYPES.has(outboundType) ||
+          (rawBedCategory && !ALLOWED_BED_CATEGORIES.has(rawBedCategory as 'عناية' | 'عادي' | 'عزل')) ||
+          !Number.isFinite(parsedAge) || parsedAge < 0 || parsedAge > 130 ||
+          (patientEligibility !== 'unknown_identity' && !nationalId)) {
+        return res.status(400).json({ error: 'بيانات الإحالة ناقصة أو غير صحيحة؛ لم يتم حفظ سجل افتراضي.' });
       }
 
-      const rawRefCode = String(body.refCode ?? '').trim();
-      const safeRefCode = /^REF-[A-Za-z0-9_-]{3,24}$/.test(rawRefCode)
-        ? rawRefCode
-        : `REF-${Date.now().toString().slice(-6)}`;
-      const gender = ALLOWED_GENDERS.has(body.gender as 'ذكر' | 'أنثى')
-        ? (body.gender as 'ذكر' | 'أنثى')
-        : 'ذكر';
-      const requiredBedCategory = ALLOWED_BED_CATEGORIES.has(
-        body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل'
-      )
-        ? (body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل')
-        : 'عناية';
-      const patientEligibility = ALLOWED_ELIGIBILITIES.has(
-        body.patientEligibility as PatientEligibility
-      )
-        ? (body.patientEligibility as PatientEligibility)
-        : 'eligible';
-      const outboundType = ALLOWED_OUTBOUND_TYPES.has(body.referralType as OutboundReferralType)
-        ? (body.referralType as OutboundReferralType)
-        : 'inpatient';
-      const parsedAge = Number(body.age);
-      const safeAge = Number.isFinite(parsedAge) && parsedAge >= 0 && parsedAge <= 130 ? Math.round(parsedAge) : 50;
-
       const whitelistedInbound = {
-        refCode: safeRefCode,
-        ministerialNumber: String(body.ministerialNumber ?? '').trim(),
+        refCode,
+        ministerialNumber,
+        targetHospital,
         patientName,
-        nationalId: String(body.nationalId ?? '').trim() || '1065998811',
+        nationalId,
         patientEligibility,
-        mrn: String(body.mrn ?? '').trim() || `EXT-${Date.now().toString().slice(-5)}`,
-        age: safeAge,
+        mrn,
+        age: Math.round(parsedAge),
         gender,
         sourceHospital,
         diagnosis,
-        clinicalSummary: String(body.clinicalSummary ?? '').trim() || diagnosis,
-        vitals: String(body.vitals ?? '').trim() || 'BP 120/78 · HR 88 · SpO2 95%',
-        specialty: String(body.specialty ?? '').trim() || 'غير مصنف بعد',
+        clinicalSummary,
+        vitals: String(body.vitals ?? '').trim(),
+        specialty: String(body.specialty ?? '').trim(),
         outboundType,
-        requiredBedCategory,
-        requiredBedType: String(body.requiredBedType ?? '').trim() || 'العناية المركزة للكبار',
-        assignedPhysicianId: body.assignedPhysicianId
-          ? String(body.assignedPhysicianId).trim()
-          : undefined,
-        assignedPhysicianName: body.assignedPhysicianName
-          ? String(body.assignedPhysicianName).trim()
-          : undefined,
+        requiredBedCategory: rawBedCategory ? rawBedCategory as 'عناية' | 'عادي' | 'عزل' : null,
+        requiredBedType: String(body.requiredBedType ?? '').trim(),
+        assignedPhysicianId: undefined,
+        assignedPhysicianName: undefined,
       };
 
       const row = await receiveExternalInboundDb(
@@ -813,19 +785,46 @@ export async function createApp() {
         const actor = resolveActor(req);
         if (!(await ensurePermission(actor, ['classify_referrals'], res))) return;
         const body = (req.body ?? {}) as Record<string, unknown>;
-        const requiredBedCategory = ALLOWED_BED_CATEGORIES.has(
-          body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل'
-        )
-          ? (body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل')
-          : 'عناية';
+        const specialty = String(body.specialty ?? '').trim();
+        const requiredBedCategory = body.requiredBedCategory as 'عناية' | 'عادي' | 'عزل';
+        const requiredBedType = String(body.requiredBedType ?? '').trim();
+        const assignedPhysicianId = String(body.assignedPhysicianId ?? '').trim();
+        const assignedPhysicianName = String(body.assignedPhysicianName ?? '').trim();
+        if (!specialty || !ALLOWED_BED_CATEGORIES.has(requiredBedCategory) ||
+            !requiredBedType || !assignedPhysicianId || !assignedPhysicianName) {
+          return res.status(400).json({ error: 'التخصص والقسم وفئة السرير والطبيب المختص مطلوبة.' });
+        }
+
+        const physicianIdMatch = /^db-usr-(\d+)$/.exec(assignedPhysicianId);
+        if (!physicianIdMatch) {
+          return res.status(400).json({ error: 'حساب الطبيب المختص غير صالح.' });
+        }
+        const physicianRows = await db
+          .select({
+            id: users.id,
+            fullName: users.fullName,
+            role: users.role,
+            active: users.active,
+            approvalStatus: users.approvalStatus,
+          })
+          .from(users)
+          .where(eq(users.id, Number(physicianIdMatch[1])))
+          .limit(1);
+        const physician = physicianRows[0];
+        if (
+          !physician || physician.role !== 'doctor' || !physician.active ||
+          physician.approvalStatus !== 'approved' || physician.fullName !== assignedPhysicianName
+        ) {
+          return res.status(400).json({ error: 'الطبيب المختار غير موجود أو غير مفعّل أو بياناته لا تطابق قاعدة البيانات.' });
+        }
 
         await classifyAndAssignInboundDb(
           String(req.params.refCode),
-          String(body.specialty ?? '').trim(),
+          specialty,
           requiredBedCategory,
-          String(body.requiredBedType ?? '').trim(),
-          String(body.assignedPhysicianId ?? '').trim(),
-          String(body.assignedPhysicianName ?? '').trim(),
+          requiredBedType,
+          `db-usr-${physician.id}`,
+          physician.fullName,
           actor.effectiveName,
           actor.effectiveRole
         );
@@ -1316,11 +1315,14 @@ export async function createApp() {
         return res.status(403).json({ error: 'هذا الإجراء متاح لمدير النظام فقط.' });
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
+      if (Boolean(body.hisAutoSync)) {
+        return res.status(400).json({ error: 'لا يمكن تفعيل مزامنة HIS قبل إعداد موصل فعلي والتحقق منه.' });
+      }
       const whitelistedSettings = {
-        hospitalName: String(body.hospitalName ?? '').trim() || 'مستشفانا (المركز الرئيسي)',
+        hospitalName: String(body.hospitalName ?? '').trim(),
         hisEndpointUrl: String(body.hisEndpointUrl ?? '').trim(),
-        hisAutoSync: Boolean(body.hisAutoSync),
-        ministerialPrefix: String(body.ministerialPrefix ?? '').trim() || 'MOH-2026',
+        hisAutoSync: false,
+        ministerialPrefix: String(body.ministerialPrefix ?? '').trim(),
         lifeSavingSlaMinutes: Math.max(1, Number(body.lifeSavingSlaMinutes) || 15),
         emergencySlaMinutes: Math.max(1, Number(body.emergencySlaMinutes) || 30),
         bedHoldMinutes: Math.max(5, Number(body.bedHoldMinutes) || 120),

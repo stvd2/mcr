@@ -31,7 +31,8 @@ export const CoordinatorWorkspace: React.FC = () => {
   const canOutbound = hasPermission('view_outbound_referrals');
   const canInbound = hasPermission('view_inbound_referrals');
   const canClassify = hasPermission('classify_referrals');
-  const canPullHis = hasPermission('pull_his_data');
+  const hisIntegrationAvailable = false; // No live HIS adapter is implemented in this application.
+  const canPullHis = hasPermission('pull_his_data') && hisIntegrationAvailable;
   const canIssueNumber = hasPermission('issue_ministerial_number');
   const canClose = hasPermission('close_referral');
 
@@ -45,8 +46,8 @@ export const CoordinatorWorkspace: React.FC = () => {
 
   // Coordinator HIS & Ministerial Number state
   const [hisCustomNote, setHisCustomNote] = useState('');
-  const [eligibilityChecked, setEligibilityChecked] = useState(true);
-  const [policyExpiryDraft, setPolicyExpiryDraft] = useState('2027-06-30');
+  const [eligibilityChecked, setEligibilityChecked] = useState(false);
+  const [policyExpiryDraft, setPolicyExpiryDraft] = useState('');
   const [ministerialInput, setMinisterialInput] = useState('');
   const [targetHospitalDraft, setTargetHospitalDraft] = useState('');
   const [closureNote, setClosureNote] = useState('');
@@ -57,40 +58,31 @@ export const CoordinatorWorkspace: React.FC = () => {
     [state.users]
   );
   const departmentOptions = useMemo(() => {
-    if (state.departments.length > 0) return state.departments;
-    return [
-      { id: 1, code: 'ICU', nameAr: 'العناية المركزة للكبار', bedCategory: 'عناية' },
-      { id: 2, code: 'CCU', nameAr: 'عناية القلب', bedCategory: 'عناية' },
-      { id: 3, code: 'NICU', nameAr: 'عناية حديثي الولادة', bedCategory: 'عناية' },
-      { id: 4, code: 'SRG', nameAr: 'قسم الجراحة العامة', bedCategory: 'عادي' },
-      { id: 5, code: 'MED', nameAr: 'قسم الباطنية', bedCategory: 'عادي' },
-      { id: 6, code: 'ISO', nameAr: 'وحدة العزل التنفسي', bedCategory: 'عزل' },
-    ];
+    return state.departments;
   }, [state.departments]);
   const externalHospitalOptions = useMemo(
     () => state.hospitals.filter((h) => !h.isLocal),
     [state.hospitals]
   );
-  const [inboundSpecialty, setInboundSpecialty] = useState('العناية المركزة والباطنية');
-  const [inboundBedCategory, setInboundBedCategory] = useState<'عناية' | 'عادي' | 'عزل'>('عناية');
-  const [inboundBedWard, setInboundBedWard] = useState('العناية المركزة للكبار');
-  const [assignedPhysicianId, setAssignedPhysicianId] = useState<string>(
-    physicians[0]?.id ?? ''
-  );
+  const [inboundSpecialty, setInboundSpecialty] = useState('');
+  const [inboundBedCategory, setInboundBedCategory] = useState<'عناية' | 'عادي' | 'عزل' | ''>('');
+  const [inboundBedWard, setInboundBedWard] = useState('');
+  const [assignedPhysicianId, setAssignedPhysicianId] = useState<string>('');
 
   // Quick receive external inbound modal toggle
   const [showNewInbound, setShowNewInbound] = useState(false);
-  const [newInMoh, setNewInMoh] = useState('MOH-2026-884199');
+  const [newInMoh, setNewInMoh] = useState('');
+  const [newInMrn, setNewInMrn] = useState('');
   const [newInName, setNewInName] = useState('');
   const [newInNatId, setNewInNatId] = useState('');
-  const [newInAge, setNewInAge] = useState('52');
-  const [newInGender, setNewInGender] = useState<'ذكر' | 'أنثى'>('ذكر');
+  const [newInAge, setNewInAge] = useState('');
+  const [newInGender, setNewInGender] = useState<'ذكر' | 'أنثى' | ''>('');
   const [newInNationality, setNewInNationality] = useState('');
-  const [newInEligibility, setNewInEligibility] = useState<PatientEligibility>('eligible');
+  const [newInEligibility, setNewInEligibility] = useState<PatientEligibility | ''>('');
   const [newInVisitPurpose, setNewInVisitPurpose] = useState('');
-  const [newInHospital, setNewInHospital] = useState('مستشفى المجمعة العام');
+  const [newInHospital, setNewInHospital] = useState('');
   const [newInDiagnosis, setNewInDiagnosis] = useState('');
-  const [newInReferralType, setNewInReferralType] = useState<OutboundReferralType>('inpatient');
+  const [newInReferralType, setNewInReferralType] = useState<OutboundReferralType | ''>('');
   const [newInClinicalDetails, setNewInClinicalDetails] = useState('');
   const [newInVentilatorHours, setNewInVentilatorHours] = useState('');
   const [newInCoordinatorNotes, setNewInCoordinatorNotes] = useState('');
@@ -161,25 +153,32 @@ export const CoordinatorWorkspace: React.FC = () => {
     setTargetHospitalDraft(ref.targetHospital);
     setHisCustomNote(ref.hisNotes ?? '');
     setPolicyExpiryDraft(
-      ref.policyExpiryDate ?? ref.basicInsurance?.expiryDate ?? '2027-06-30'
+      ref.policyExpiryDate ?? ref.basicInsurance?.expiryDate ?? ''
     );
-    setEligibilityChecked(ref.eligibilityVerified ?? true);
+    setEligibilityChecked(ref.eligibilityVerified ?? false);
     setMinisterialInput(
       ref.ministerialNumber ??
-        `${state.settings.ministerialPrefix}-${Math.floor(884200 + Math.random() * 900)}`
+        ''
     );
     setInboundSpecialty(
-      ref.specialty === 'غير مصنف بعد' ? 'العناية المركزة والباطنية' : ref.specialty
+      ref.specialty === 'غير مصنف بعد' ? '' : ref.specialty
     );
-    setInboundBedCategory(ref.requiredBedCategory ?? 'عناية');
+    setInboundBedCategory(ref.requiredBedCategory ?? '');
     setInboundBedWard(ref.requiredBedType);
-    setAssignedPhysicianId(ref.assignedPhysicianId ?? physicians[0]?.id ?? '');
+    setAssignedPhysicianId(ref.assignedPhysicianId ?? '');
     setClosureNote('');
   };
 
-  const handleCreateInbound = (e: React.FormEvent) => {
+  const handleCreateInbound = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newInName.trim() || !newInDiagnosis.trim() || !newInHospital.trim()) return;
+    if (!newInMoh.trim() || !newInName.trim() || !newInDiagnosis.trim() || !newInHospital.trim() || !newInAge || !newInGender || !newInEligibility || !newInReferralType || !state.settings.hospitalName.trim() || (newInEligibility !== 'unknown_identity' && !newInNatId.trim())) {
+      setBanner('أكمل بيانات الإحالة الفعلية، وحدد المنشأة المستقبلة في إعدادات النظام قبل الحفظ.');
+      return;
+    }
+    if (Number(newInAge) < 0 || Number(newInAge) > 130 || !Number.isFinite(Number(newInAge))) {
+      setBanner('أدخل عمراً صحيحاً من 0 إلى 130 سنة.');
+      return;
+    }
     const identityContext = [
       newInNationality.trim() && `الجنسية: ${newInNationality.trim()}`,
       `نوع المريض: ${newInEligibility}`,
@@ -188,28 +187,43 @@ export const CoordinatorWorkspace: React.FC = () => {
     ].filter(Boolean).join(' · ');
     const clinicalSummary = [newInDiagnosis.trim(), newInClinicalDetails.trim(), identityContext]
       .filter(Boolean).join(' — ');
-    const created = receiveExternalInboundReferral({
-      ministerialNumber: newInMoh,
-      patientName: newInName,
-      nationalId: newInNatId || '1065998811',
-      age: Number(newInAge) || 52,
+    let created: ReferralCase;
+    try {
+      created = await receiveExternalInboundReferral({
+      ministerialNumber: newInMoh.trim(),
+      mrn: newInMrn.trim(),
+      patientName: newInName.trim(),
+      nationalId: newInNatId.trim(),
+      age: Number(newInAge),
       gender: newInGender,
       patientEligibility: newInEligibility,
-      sourceHospital: newInHospital,
+      sourceHospital: newInHospital.trim(),
       diagnosis: newInDiagnosis,
       clinicalSummary,
       vitals: newInVentilatorHours.trim()
         ? `ساعات التنفس الصناعي: ${newInVentilatorHours.trim()}`
-        : 'العلامات الحيوية: غير مدخلة',
-      specialty: inboundSpecialty,
+        : '',
+      specialty: '',
       referralType: newInReferralType,
-      requiredBedCategory: inboundBedCategory,
-      requiredBedType: inboundBedWard,
-      assignedPhysicianId,
-    });
-    setBanner(`تم استقبال الإحالة الواردة ${created.id} وتعيين الطبيب المختص للمراجعة.`);
+      requiredBedCategory: null,
+      requiredBedType: '',
+      assignedPhysicianId: '',
+      });
+    } catch (error) {
+      setBanner(error instanceof Error ? error.message : 'تعذر حفظ الإحالة الواردة في قاعدة البيانات.');
+      return;
+    }
+    setBanner(`تم تسجيل الإحالة الواردة ${created.id}؛ يلزم استكمال تصنيفها وتعيين الطبيب.`);
     setShowNewInbound(false);
+    setNewInMoh('');
+    setNewInMrn('');
     setNewInName('');
+    setNewInNatId('');
+    setNewInAge('');
+    setNewInGender('');
+    setNewInEligibility('');
+    setNewInHospital('');
+    setNewInReferralType('');
     setNewInDiagnosis('');
     setNewInClinicalDetails('');
     setNewInCoordinatorNotes('');
@@ -289,7 +303,14 @@ export const CoordinatorWorkspace: React.FC = () => {
               required
               value={newInMoh}
               onChange={(e) => setNewInMoh(e.target.value)}
-              placeholder="الرقم الوزاري الوارد"
+              placeholder="الرقم الوزاري الوارد *"
+              className="text-sm font-mono border border-slate-200 rounded-md px-3 py-2"
+            />
+            <input
+              type="text"
+              value={newInMrn}
+              onChange={(e) => setNewInMrn(e.target.value)}
+              placeholder="رقم الملف الطبي لدى المستشفى المرسل (إن وجد)"
               className="text-sm font-mono border border-slate-200 rounded-md px-3 py-2"
             />
             <input
@@ -312,9 +333,11 @@ export const CoordinatorWorkspace: React.FC = () => {
             />
             <select
               value={newInGender}
-              onChange={(e) => setNewInGender(e.target.value as 'ذكر' | 'أنثى')}
+              required
+              onChange={(e) => setNewInGender(e.target.value as 'ذكر' | 'أنثى' | '')}
               className="text-sm border border-slate-200 rounded-md px-3 py-2 bg-white"
             >
+              <option value="">اختر الجنس</option>
               <option value="ذكر">ذكر</option>
               <option value="أنثى">أنثى</option>
             </select>
@@ -334,9 +357,11 @@ export const CoordinatorWorkspace: React.FC = () => {
             />
             <select
               value={newInEligibility}
-              onChange={(e) => setNewInEligibility(e.target.value as PatientEligibility)}
+              required
+              onChange={(e) => setNewInEligibility(e.target.value as PatientEligibility | '')}
               className="text-sm border border-slate-200 rounded-md px-3 py-2 bg-white"
             >
+              <option value="">اختر الأهلية</option>
               <option value="eligible">مواطن / مقيم</option>
               <option value="visitor">زائر</option>
               <option value="unknown_identity">هوية غير معروفة</option>
@@ -372,9 +397,11 @@ export const CoordinatorWorkspace: React.FC = () => {
             />
             <select
               value={newInReferralType}
-              onChange={(e) => setNewInReferralType(e.target.value as OutboundReferralType)}
+              required
+              onChange={(e) => setNewInReferralType(e.target.value as OutboundReferralType | '')}
               className="text-sm border border-slate-200 rounded-md px-3 py-2 bg-white"
             >
+              <option value="">اختر نوع الإحالة</option>
               <option value="life_saving">إنقاذ حياة</option>
               <option value="emergency">طارئة</option>
               <option value="inpatient">تنويم</option>
@@ -409,7 +436,7 @@ export const CoordinatorWorkspace: React.FC = () => {
               type="submit"
               className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md"
             >
-              حفظ وتوجيه للطبيب المعين
+              حفظ للتصنيف وتعيين الطبيب
             </button>
           </div>
         </form>
@@ -607,17 +634,22 @@ export const CoordinatorWorkspace: React.FC = () => {
                           <option key={dept.code} value={dept.nameAr} />
                         ))}
                       </datalist>
+                      {departmentOptions.length === 0 && (
+                        <p className="mt-1 text-[11px] text-amber-700">لا توجد أقسام مهيأة من قاعدة البيانات.</p>
+                      )}
                     </div>
                     <div>
                       <label className="block text-xs text-slate-600 mb-1">فئة السرير المطلوبة</label>
                       <select
                         disabled={!canClassify}
+                        required
                         value={inboundBedCategory}
                         onChange={(e) =>
-                          setInboundBedCategory(e.target.value as 'عناية' | 'عادي' | 'عزل')
+                          setInboundBedCategory(e.target.value as 'عناية' | 'عادي' | 'عزل' | '')
                         }
                         className="w-full text-sm border border-slate-200 rounded-md px-3 py-1.5 bg-white"
                       >
+                        <option value="">اختر فئة السرير</option>
                         <option value="عناية">عناية</option>
                         <option value="عادي">عادي</option>
                         <option value="عزل">عزل</option>
@@ -627,6 +659,7 @@ export const CoordinatorWorkspace: React.FC = () => {
                       <label className="block text-xs text-slate-600 mb-1">القسم المستهدف</label>
                       <select
                         disabled={!canClassify}
+                        required
                         value={inboundBedWard}
                         onChange={(e) => {
                           const nextWard = e.target.value;
@@ -643,6 +676,7 @@ export const CoordinatorWorkspace: React.FC = () => {
                         }}
                         className="w-full text-sm border border-slate-200 rounded-md px-3 py-1.5 bg-white"
                       >
+                        <option value="">اختر القسم</option>
                         {departmentOptions.map((dept) => (
                           <option key={dept.code} value={dept.nameAr}>
                             {dept.nameAr}
@@ -660,28 +694,33 @@ export const CoordinatorWorkspace: React.FC = () => {
                         onChange={(e) => setAssignedPhysicianId(e.target.value)}
                         className="w-full text-sm border border-slate-200 rounded-md px-3 py-1.5 bg-white"
                       >
+                        <option value="">{physicians.length ? 'اختر الطبيب المختص' : 'لا يوجد أطباء مفعّلون'}</option>
                         {physicians.map((doc) => (
                           <option key={doc.id} value={doc.id}>
                             {doc.fullName} — {doc.department}
                           </option>
                         ))}
                       </select>
+                      {physicians.length === 0 && (
+                        <p className="mt-1 text-[11px] text-amber-700">لا يمكن توجيه الإحالة قبل تحميل أطباء فعليين ومفعّلين.</p>
+                      )}
                     </div>
                   </div>
                   <button
                     type="button"
-                    disabled={!canClassify || !assignedPhysicianId}
-                    onClick={() => {
-                      classifyAndAssignInbound(
+                    disabled={!canClassify || !assignedPhysicianId || !inboundSpecialty.trim() || !inboundBedCategory || !inboundBedWard}
+                    onClick={async () => {
+                      if (!inboundBedCategory) return;
+                      const saved = await classifyAndAssignInbound(
                         activeReferral.id,
                         inboundSpecialty,
                         inboundBedCategory,
                         inboundBedWard,
                         assignedPhysicianId
                       );
-                      setBanner(
-                        `تم تصنيف الإحالة الواردة ${activeReferral.id} وتعيين الطبيب المختص.`
-                      );
+                      setBanner(saved
+                        ? `تم حفظ تصنيف الإحالة الواردة ${activeReferral.id} وتعيين الطبيب المختص.`
+                        : 'تعذر حفظ التصنيف أو تعيين الطبيب في قاعدة البيانات؛ لم يتم اعتماد التغيير.');
                     }}
                     className="w-full px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors disabled:opacity-50"
                   >
@@ -720,17 +759,20 @@ export const CoordinatorWorkspace: React.FC = () => {
                   <div className="space-y-3 pb-4 border-b border-slate-100">
                     <div className="flex items-center justify-between">
                       <div className="text-sm font-semibold text-slate-900">
-                        1. سحب بيانات HIS والتحقق من الأهلية والوثيقة
+                        1. تكامل HIS والأهلية والوثيقة
                       </div>
                       <span
                         className={`text-xs font-medium ${
                           activeReferral.hisPulled ? 'text-emerald-700' : 'text-amber-700'
                         }`}
                       >
-                        {activeReferral.hisPulled ? 'مسحوب ومتحقق' : 'بانتظار السحب'}
+                        {activeReferral.hisPulled ? 'حالة محفوظة' : 'غير متاح: تكامل HIS غير موصول'}
                       </span>
                     </div>
 
+                    <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                      تكامل HIS غير موصول حالياً. لا يمكن سحب البيانات أو اعتماد الأهلية من هذه الشاشة، ولن تُنشأ نتيجة افتراضية.
+                    </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs text-slate-600 mb-1">
@@ -769,6 +811,10 @@ export const CoordinatorWorkspace: React.FC = () => {
                       type="button"
                       disabled={!canPullHis}
                       onClick={() => {
+                        if (!canPullHis) {
+                          setBanner('تكامل HIS غير موصول؛ لم يتم تعديل بيانات الإحالة.');
+                          return;
+                        }
                         pullHisData(activeReferral.id, {
                           eligibilityVerified: eligibilityChecked,
                           policyExpiryDate: policyExpiryDraft,
@@ -799,7 +845,7 @@ export const CoordinatorWorkspace: React.FC = () => {
                           disabled={!canIssueNumber || Boolean(activeReferral.ministerialNumber)}
                           value={activeReferral.ministerialNumber ?? ministerialInput}
                           onChange={(e) => setMinisterialInput(e.target.value)}
-                          placeholder="MOH-2026-xxxxxx"
+                          placeholder="أدخل الرقم الوزاري المعتمد"
                           className="w-full text-sm font-mono border border-slate-200 rounded-md px-3 py-1.5"
                         />
                       </div>
@@ -820,16 +866,16 @@ export const CoordinatorWorkspace: React.FC = () => {
 
                     <button
                       type="button"
-                      disabled={!canIssueNumber || Boolean(activeReferral.ministerialNumber)}
-                      onClick={() => {
-                        issueMinisterialNumber(
+                      disabled={!canIssueNumber || Boolean(activeReferral.ministerialNumber) || !ministerialInput.trim() || !(targetHospitalDraft.trim() || activeReferral.targetHospital.trim())}
+                      onClick={async () => {
+                        const saved = await issueMinisterialNumber(
                           activeReferral.id,
                           ministerialInput,
                           targetHospitalDraft.trim() || activeReferral.targetHospital
                         );
-                        setBanner(
-                          `تم إدخال الرقم الوزاري وإشعار الطبيب بأن المعاملة ${activeReferral.id} مكتملة وبانتظار قبول المستشفى المستقبِل.`
-                        );
+                        setBanner(saved
+                          ? `تم حفظ الرقم الوزاري وإشعار الطبيب بأن المعاملة ${activeReferral.id} مكتملة وبانتظار قبول المستشفى المستقبِل.`
+                          : 'تعذر حفظ الرقم الوزاري أو المستشفى المستقبِل؛ لم يتم اعتماد التغيير.');
                       }}
                       className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors disabled:bg-slate-200 disabled:text-slate-500"
                     >

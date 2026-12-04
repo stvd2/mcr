@@ -26,10 +26,7 @@ import {
   firebaseProjectId,
   googleAuthProvider,
 } from '../lib/firebase';
-import {
-  DEFAULT_ROLES,
-  HIS_DIRECTORY,
-} from '../data/mockData';
+import { DEFAULT_ROLES } from '../data/mockData';
 import {
   AmbulanceTransferRecord,
   AmbulanceTransferStatus,
@@ -100,6 +97,7 @@ export interface NewOutboundInput {
 
 export interface NewInboundInput {
   ministerialNumber: string;
+  mrn: string;
   patientName: string;
   nationalId: string;
   age: number;
@@ -111,7 +109,7 @@ export interface NewInboundInput {
   vitals: string;
   specialty: string;
   referralType: OutboundReferralType;
-  requiredBedCategory: 'عناية' | 'عادي' | 'عزل';
+  requiredBedCategory: 'عناية' | 'عادي' | 'عزل' | null;
   requiredBedType: string;
   assignedPhysicianId: string;
 }
@@ -180,22 +178,22 @@ interface AppContextValue {
     referralId: string,
     ministerialNumber: string,
     targetHospital?: string
-  ) => void;
+  ) => Promise<boolean>;
   classifyAndAssignInbound: (
     referralId: string,
     specialty: string,
     requiredBedCategory: 'عناية' | 'عادي' | 'عزل',
     requiredBedType: string,
     physicianId: string
-  ) => void;
-  receiveExternalInboundReferral: (input: NewInboundInput) => ReferralCase;
+  ) => Promise<boolean>;
+  receiveExternalInboundReferral: (input: NewInboundInput) => Promise<ReferralCase>;
   closeReferral: (
     referralId: string,
     closureReason: string,
     markTransferred?: boolean
   ) => void;
   // Physician actions
-  createOutboundReferral: (input: NewOutboundInput) => ReferralCase;
+  createOutboundReferral: (input: NewOutboundInput) => Promise<ReferralCase>;
   completeServicePurchase: (referralId: string, details: ServicePurchaseDetails) => void;
   submitMedicalResponse: (
     referralId: string,
@@ -295,7 +293,13 @@ const INITIAL_STATE: AppState = {
 const AppContext = createContext<AppContextValue | null>(null);
 
 function nowTimeStr() {
-  return new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Riyadh' });
+}
+
+function nowDateStr() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
 }
 
 function translateFirebaseErrorAr(err: unknown): string {
@@ -440,11 +444,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           headers,
           body: body !== undefined ? JSON.stringify(body) : undefined,
         });
-        if (res.ok) {
-          await refreshStateFromServer();
-        }
+        if (!res.ok) return false;
+        await refreshStateFromServer();
+        return true;
       } catch {
         // Background sync fails silently without showing disruptive errors to the user
+        return false;
       }
     },
     [getFreshHeaders, refreshStateFromServer]
@@ -792,9 +797,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Outbound Step 1 & 2
-  const createOutboundReferral = (input: NewOutboundInput): ReferralCase => {
+  const createOutboundReferral = async (input: NewOutboundInput): Promise<ReferralCase> => {
     const t = nowTimeStr();
-    const newId = `REF-${1051 + state.referrals.length + Math.floor(Math.random() * 90)}`;
+    const newId = `REF-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
     const routing = computeOutboundInitialRouting(
       input.outboundType,
       input.patientEligibility
@@ -815,7 +820,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       diagnosis: input.diagnosis,
       clinicalSummary: input.clinicalSummary,
       vitals: input.vitals,
-      sourceHospital: 'مستشفانا (المركز الرئيسي)',
+      sourceHospital: state.settings.hospitalName.trim(),
       targetHospital: input.targetHospital,
       classification: input.outboundType,
       status: routing.status,
@@ -823,8 +828,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       requiredBedCategory: input.requiredBedCategory,
       requiredBedType: input.requiredBedType,
       createdBy: activeUser.fullName,
-      createdAt: `2026-11-29 ${t}`,
-      updatedAt: `2026-11-29 ${t}`,
+      createdAt: `${nowDateStr()} ${t}`,
+      updatedAt: `${nowDateStr()} ${t}`,
       timeline: [
         {
           id: `tl-${Date.now()}`,
@@ -836,17 +841,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ],
     };
 
-    setState((prev) => ({
-      ...prev,
-      referrals: [newReferral, ...prev.referrals],
-      auditLogs: appendAudit(
-        prev.auditLogs,
-        `إنشاء إحالة صادرة ${newId} وتوجيهها تلقائياً إلى ${routing.destinationLabel}`,
-        newId
-      ),
-    }));
-
-    void silentSync('/api/referrals/outbound', 'POST', {
+    const saved = await silentSync('/api/referrals/outbound', 'POST', {
       refCode: newId,
       outboundType: input.outboundType,
       patientEligibility: input.patientEligibility,
@@ -860,12 +855,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       diagnosis: input.diagnosis,
       clinicalSummary: input.clinicalSummary,
       vitals: input.vitals,
+      sourceHospital: state.settings.hospitalName.trim(),
       targetHospital: input.targetHospital,
       requiredBedCategory: input.requiredBedCategory,
       requiredBedType: input.requiredBedType,
       status: routing.status,
       destinationLabel: routing.destinationLabel,
     });
+    if (!saved) throw new Error('تعذر حفظ الإحالة في قاعدة البيانات؛ لم يُنشأ سجل محلي.');
 
     return newReferral;
   };
@@ -898,7 +895,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 assignedBedId: targetBed.id,
                 assignedWard: targetBed.ward,
                 closureReason: undefined,
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -949,7 +946,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...ref,
               status: nextStatus,
               noBedReason: reason,
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -998,7 +995,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 codedAt: t,
                 sentToPhysician: true,
               },
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -1041,7 +1038,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 completedByPhysician: true,
                 completedAt: t,
               },
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -1065,128 +1062,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void silentSync(`/api/referrals/${encodeURIComponent(referralId)}/service-purchase`, 'POST', details);
   };
 
-  // Outbound Step 5A
-  const pullHisData = (
-    referralId: string,
-    options?: {
-      eligibilityVerified?: boolean;
-      policyExpiryDate?: string;
-      notes?: string;
-    }
-  ) => {
-    const t = nowTimeStr();
-    let syncPayload = {
-      eligibilityVerified: true,
-      policyExpiryDate: '2027-06-30',
-      notes: '',
-    };
-
-    setState((prev) => {
-      const referrals = prev.referrals.map((ref) => {
-        if (ref.id !== referralId) return ref;
-        const hisMatch = HIS_DIRECTORY[ref.nationalId];
-        const resolvedExpiry =
-          options?.policyExpiryDate ||
-          ref.policyExpiryDate ||
-          ref.basicInsurance?.expiryDate ||
-          hisMatch?.policyExpiryDate ||
-          '2027-06-30';
-        const verified = options?.eligibilityVerified ?? true;
-        const resolvedNotes =
-          options?.notes ||
-          (hisMatch
-            ? `تم السحب من HIS (${hisMatch.hisSyncedAt}) · الأهلية: ${hisMatch.insuranceEligibility} · انتهاء الوثيقة: ${resolvedExpiry}`
-            : `تم السحب من HIS والتحقق من الأهلية (تاريخ انتهاء الوثيقة: ${resolvedExpiry}).`);
-
-        syncPayload = {
-          eligibilityVerified: verified,
-          policyExpiryDate: resolvedExpiry,
-          notes: resolvedNotes,
-        };
-
-        return {
-          ...ref,
-          hisPulled: true,
-          mrn: hisMatch?.mrn ?? ref.mrn,
-          vitals: hisMatch?.vitals ?? ref.vitals,
-          eligibilityVerified: verified,
-          policyExpiryDate: resolvedExpiry,
-          hisNotes: resolvedNotes,
-          updatedAt: `2026-11-29 ${t}`,
-          timeline: [
-            ...ref.timeline,
-            {
-              id: `tl-${Date.now()}`,
-              timestamp: t,
-              actorName: activeUser.fullName,
-              actorRole: activeUser.roleId,
-              action: `سحب بيانات HIS والتحقق من الأهلية وتاريخ انتهاء الوثيقة (${resolvedExpiry})`,
-            },
-          ],
-        };
-      });
-      return {
-        ...prev,
-        referrals,
-        auditLogs: appendAudit(
-          prev.auditLogs,
-          `سحب بيانات HIS والتحقق من الوثيقة للطلب ${referralId}`,
-          referralId
-        ),
-      };
-    });
-
-    void silentSync(`/api/referrals/${encodeURIComponent(referralId)}/pull-his`, 'POST', syncPayload);
-  };
+  // HIS is not connected; do not create local or persisted verification claims.
+  const pullHisData = (_referralId: string, _options?: {
+    eligibilityVerified?: boolean;
+    policyExpiryDate?: string;
+    notes?: string;
+  }) => {};
 
   // Outbound Step 5B
-  const issueMinisterialNumber = (
+  const issueMinisterialNumber = async (
     referralId: string,
     ministerialNumber: string,
     targetHospital?: string
-  ) => {
-    const t = nowTimeStr();
-    const finalMoh =
-      ministerialNumber.trim() ||
-      `${state.settings.ministerialPrefix}-${Math.floor(884200 + Math.random() * 900)}`;
+  ): Promise<boolean> => {
+    const finalMoh = ministerialNumber.trim();
+    if (!finalMoh) return false;
     const existingRef = state.referrals.find((r) => r.id === referralId);
-    const resolvedHospital = targetHospital || existingRef?.targetHospital || '';
+    if (!existingRef || existingRef.direction !== 'outbound') return false;
+    const resolvedHospital = (targetHospital || existingRef.targetHospital || '').trim();
+    if (!resolvedHospital) return false;
 
-    setState((prev) => ({
-      ...prev,
-      referrals: prev.referrals.map((ref) =>
-        ref.id === referralId
-          ? {
-              ...ref,
-              ministerialNumber: finalMoh,
-              targetHospital: resolvedHospital || ref.targetHospital,
-              status:
-                ref.direction === 'outbound'
-                  ? ('pending_receiving_hospital' as const)
-                  : ref.status,
-              physicianNotifiedReady: true,
-              updatedAt: `2026-11-29 ${t}`,
-              timeline: [
-                ...ref.timeline,
-                {
-                  id: `tl-${Date.now()}`,
-                  timestamp: t,
-                  actorName: activeUser.fullName,
-                  actorRole: activeUser.roleId,
-                  action: `إصدار وإدخال الرقم الوزاري ${finalMoh} وإشعار الطبيب بأن المعاملة مكتملة وبانتظار قبول المستشفى المستقبِل`,
-                },
-              ],
-            }
-          : ref
-      ),
-      auditLogs: appendAudit(
-        prev.auditLogs,
-        `إدخال الرقم الوزاري ${finalMoh} وإشعار الطبيب للطلب ${referralId}`,
-        referralId
-      ),
-    }));
-
-    void silentSync(`/api/referrals/${encodeURIComponent(referralId)}/issue-ministerial`, 'POST', {
+    return silentSync(`/api/referrals/${encodeURIComponent(referralId)}/issue-ministerial`, 'POST', {
       ministerialNumber: finalMoh,
       targetHospital: resolvedHospital,
     });
@@ -1201,7 +1097,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? {
               ...ref,
               classification,
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -1224,10 +1120,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Inbound Step 1
-  const receiveExternalInboundReferral = (input: NewInboundInput): ReferralCase => {
+  const receiveExternalInboundReferral = async (input: NewInboundInput): Promise<ReferralCase> => {
     const t = nowTimeStr();
-    const newId = `REF-${1051 + state.referrals.length + Math.floor(Math.random() * 90)}`;
-    const mrn = `EXT-${Math.floor(10000 + Math.random() * 89999)}`;
+    const newId = `REF-${crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
+    const mrn = input.mrn.trim();
     const physician = state.users.find((u) => u.id === input.assignedPhysicianId);
 
     const newRef: ReferralCase = {
@@ -1247,15 +1143,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clinicalSummary: input.clinicalSummary.trim(),
       vitals: input.vitals,
       sourceHospital: input.sourceHospital.trim(),
-      targetHospital: 'مستشفانا (المركز الرئيسي)',
+      targetHospital: state.settings.hospitalName.trim(),
       classification: input.referralType,
       status: physician ? 'pending_medical_review' : 'awaiting_coordinator_inbound_assign',
-      hisPulled: true,
-      requiredBedCategory: input.requiredBedCategory,
+      hisPulled: false,
+      requiredBedCategory: input.requiredBedCategory ?? undefined,
       requiredBedType: input.requiredBedType,
       createdBy: activeUser.fullName,
-      createdAt: `2026-11-29 ${t}`,
-      updatedAt: `2026-11-29 ${t}`,
+      createdAt: `${nowDateStr()} ${t}`,
+      updatedAt: `${nowDateStr()} ${t}`,
       timeline: [
         {
           id: `tl-${Date.now()}`,
@@ -1269,19 +1165,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ],
     };
 
-    setState((prev) => ({
-      ...prev,
-      referrals: [newRef, ...prev.referrals],
-      auditLogs: appendAudit(
-        prev.auditLogs,
-        `استقبال وتصنيف إحالة واردة ${newId}`,
-        newId
-      ),
-    }));
-
-    void silentSync('/api/referrals/inbound', 'POST', {
+    const saved = await silentSync('/api/referrals/inbound', 'POST', {
       refCode: newId,
       ministerialNumber: input.ministerialNumber.trim(),
+      targetHospital: state.settings.hospitalName.trim(),
       patientName: input.patientName.trim(),
       nationalId: input.nationalId.trim(),
       patientEligibility: input.patientEligibility,
@@ -1299,63 +1186,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       assignedPhysicianId: physician?.id,
       assignedPhysicianName: physician?.fullName,
     });
+    if (!saved) throw new Error('تعذر حفظ الإحالة الواردة في قاعدة البيانات؛ لم يُنشأ سجل محلي.');
 
     return newRef;
   };
 
-  const classifyAndAssignInbound = (
+  const classifyAndAssignInbound = async (
     referralId: string,
     specialty: string,
     requiredBedCategory: 'عناية' | 'عادي' | 'عزل',
     requiredBedType: string,
     physicianId: string
-  ) => {
-    const t = nowTimeStr();
+  ): Promise<boolean> => {
     const physician = state.users.find((u) => u.id === physicianId);
-    const physicianName = physician?.fullName ?? 'الطبيب المختص';
+    const existingRef = state.referrals.find((ref) => ref.id === referralId);
+    if (
+      !existingRef || existingRef.direction !== 'inbound' || !physician ||
+      !specialty.trim() || !requiredBedType.trim()
+    ) return false;
 
-    setState((prev) => {
-      const referrals = prev.referrals.map((ref) =>
-        ref.id === referralId
-          ? {
-              ...ref,
-              specialty,
-              requiredBedCategory,
-              requiredBedType,
-              assignedPhysicianId: physician?.id,
-              assignedPhysicianName: physicianName,
-              status: 'pending_medical_review' as const,
-              updatedAt: `2026-11-29 ${t}`,
-              timeline: [
-                ...ref.timeline,
-                {
-                  id: `tl-${Date.now()}`,
-                  timestamp: t,
-                  actorName: activeUser.fullName,
-                  actorRole: activeUser.roleId,
-                  action: `تصنيف التخصص (${specialty} · سرير ${requiredBedCategory}) وتعيين ${physicianName}`,
-                },
-              ],
-            }
-          : ref
-      );
-      return {
-        ...prev,
-        referrals,
-        auditLogs: appendAudit(
-          prev.auditLogs,
-          `تصنيف الإحالة الواردة ${referralId} وتعيين الطبيب المختص`,
-          referralId
-        ),
-      };
-    });
-
-    void silentSync(`/api/referrals/${encodeURIComponent(referralId)}/inbound-assign`, 'POST', {
+    return silentSync(`/api/referrals/${encodeURIComponent(referralId)}/inbound-assign`, 'POST', {
       specialty,
       requiredBedCategory,
       requiredBedType,
       assignedPhysicianId: physicianId,
-      assignedPhysicianName: physicianName,
+      assignedPhysicianName: physician.fullName,
     });
   };
 
@@ -1383,7 +1238,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             respondedBy: activeUser.fullName,
             respondedAt: t,
           },
-          updatedAt: `2026-11-29 ${t}`,
+          updatedAt: `${nowDateStr()} ${t}`,
           timeline: [
             ...ref.timeline,
             {
@@ -1436,7 +1291,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               status: 'bed_reserved_for_physician' as const,
               assignedBedId: targetBed.id,
               assignedWard: targetBed.ward,
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -1479,7 +1334,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...ref,
               status: 'no_bed_return_coordinator',
               noBedReason: reason,
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -1518,7 +1373,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               status: 'awaiting_bed_confirmation',
               inboundClinicalCompleted: true,
               inboundClinicalCompletionNotes: notes,
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -1569,7 +1424,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? {
               ...ref,
               status: 'awaiting_patient_arrival' as const,
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -1618,7 +1473,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...ref,
               status: markTransferred ? 'transferred' : 'closed',
               closureReason,
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
               timeline: [
                 ...ref.timeline,
                 {
@@ -2001,7 +1856,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             return {
               ...ref,
               status: 'transferred' as const,
-              updatedAt: `2026-11-29 ${t}`,
+              updatedAt: `${nowDateStr()} ${t}`,
             };
           }
           return ref;

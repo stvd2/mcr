@@ -229,7 +229,9 @@ export const InsuranceWorkspace: React.FC = () => {
                       onChange={(e) => handleDrgSelect(e.target.value)}
                       className="w-full text-sm font-mono border border-slate-200 rounded-md px-3 py-2 bg-white focus:outline-none focus:border-teal-700"
                     >
-                      {DRG_CATALOG.map((item) => (
+                      {DRG_CATALOG.length === 0 ? (
+                        <option value="">لا يوجد كتالوج رسمي محمّل</option>
+                      ) : DRG_CATALOG.map((item) => (
                         <option key={item.code} value={item.code}>
                           {item.code} — {item.desc.slice(0, 34)}...
                         </option>
@@ -304,6 +306,9 @@ export const InsuranceWorkspace: React.FC = () => {
                 <div className="text-sm font-semibold text-slate-900">3. رموز ICD</div>
 
                 <div className="flex flex-wrap gap-2">
+                  {ICD_CATALOG.length === 0 && (
+                    <p className="text-xs text-amber-800">لا توجد قائمة ICD رسمية محمّلة؛ أدخل الرموز بعد التحقق من المصدر المعتمد.</p>
+                  )}
                   {ICD_CATALOG.map((item) => {
                     const active = icdCodes.includes(item.code);
                     return (

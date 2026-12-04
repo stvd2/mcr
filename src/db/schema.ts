@@ -16,12 +16,12 @@ export const users = pgTable('users', {
   fullName: text('full_name').notNull(),
   username: text('username').notNull(),
   email: text('email').notNull().unique(),
-  role: text('role').notNull().default('doctor'), // 'admin' | 'medical_director' | 'coordinator' | 'doctor' | 'beds' | 'insurance' | 'ambulance_manager'
-  department: text('department').notNull().default('القسم الطبي'),
+  role: text('role').notNull(), // 'admin' | 'medical_director' | 'coordinator' | 'doctor' | 'beds' | 'insurance' | 'ambulance_manager'
+  department: text('department').notNull(),
   requestedRole: text('requested_role'),
-  approvalStatus: text('approval_status').notNull().default('approved'), // 'approved' | 'pending' | 'rejected'
-  active: boolean('active').notNull().default(true),
-  lastActive: text('last_active').notNull().default('نشط الآن'),
+  approvalStatus: text('approval_status').notNull(), // 'approved' | 'pending' | 'rejected'
+  active: boolean('active').notNull(),
+  lastActive: text('last_active').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -40,7 +40,7 @@ export const hospitals = pgTable('hospitals', {
   code: text('code').notNull().unique(),
   nameAr: text('name_ar').notNull(),
   city: text('city').notNull(),
-  isLocal: boolean('is_local').notNull().default(false),
+  isLocal: boolean('is_local').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -50,14 +50,14 @@ export const referrals = pgTable('referrals', {
   refCode: text('ref_code').notNull().unique(),
   direction: text('direction').notNull(), // 'out' | 'in'
   outboundType: text('outbound_type'), // 'inpatient' | 'emergency' | 'life_saving' | 'outpatient'
-  patientEligibility: text('patient_eligibility').notNull().default('eligible'), // 'eligible' | 'visitor' | 'unknown_identity'
+  patientEligibility: text('patient_eligibility').notNull(), // 'eligible' | 'visitor' | 'unknown_identity'
   basicInsuranceJson: jsonb('basic_insurance_json'),
   ministerialNumber: text('ministerial_number'),
   patientName: text('patient_name').notNull(),
   nationalId: text('national_id').notNull(),
   mrn: text('mrn').notNull(),
-  age: integer('age').notNull().default(40),
-  gender: text('gender').notNull().default('ذكر'),
+  age: integer('age').notNull(),
+  gender: text('gender').notNull(),
   specialty: text('specialty').notNull(),
   assignedPhysicianId: text('assigned_physician_id'),
   assignedPhysicianName: text('assigned_physician_name'),
@@ -107,12 +107,12 @@ export const referralBilling = pgTable('referral_billing', {
   serviceDescription: text('service_description'),
   medicalJustification: text('medical_justification'),
   preferredProvider: text('preferred_provider'),
-  estimatedDays: integer('estimated_days').default(0),
+  estimatedDays: integer('estimated_days'),
   completedByPhysician: boolean('completed_by_physician').default(false),
   completedAt: text('completed_at'),
 });
 
-// 6. Medical Responses (Physician decisions, response text, service type, MCR20290 print templates)
+// 6. Medical Responses (Physician decisions, response text, and service type)
 export const medicalResponses = pgTable('medical_responses', {
   id: serial('id').primaryKey(),
   referralId: integer('referral_id')
@@ -120,9 +120,9 @@ export const medicalResponses = pgTable('medical_responses', {
     .notNull(),
   templateId: text('template_id').notNull(),
   templateTitle: text('template_title').notNull(),
-  mcrFormCode: text('mcr_form_code').notNull().default('MCR20290'),
+  mcrFormCode: text('mcr_form_code'),
   decision: text('decision').notNull(),
-  serviceType: text('service_type').notNull().default('قبول سريري'),
+  serviceType: text('service_type').notNull(),
   clinicalNotes: text('clinical_notes').notNull(),
   respondedBy: text('responded_by').notNull(),
   respondedAt: text('responded_at').notNull(),
@@ -139,7 +139,7 @@ export const beds = pgTable('beds', {
   wardCode: text('ward_code').notNull(),
   bedCategory: text('bed_category').notNull(),
   bedType: text('bed_type').notNull(),
-  status: text('status').notNull().default('available'), // 'available' | 'occupied' | 'reserved' | 'maintenance'
+  status: text('status').notNull(), // 'available' | 'occupied' | 'reserved' | 'maintenance'
   patientName: text('patient_name'),
   referralRefCode: text('referral_ref_code'),
   updatedAtText: text('updated_at_text').notNull(),
@@ -197,12 +197,12 @@ export const systemSettings = pgTable('system_settings', {
   id: serial('id').primaryKey(),
   hospitalName: text('hospital_name').notNull(),
   hisEndpointUrl: text('his_endpoint_url').notNull(),
-  hisAutoSync: boolean('his_auto_sync').notNull().default(true),
-  ministerialPrefix: text('ministerial_prefix').notNull().default('MOH-2026'),
-  lifeSavingSlaMinutes: integer('life_saving_sla_minutes').notNull().default(15),
-  emergencySlaMinutes: integer('emergency_sla_minutes').notNull().default(45),
-  bedHoldMinutes: integer('bed_hold_minutes').notNull().default(90),
-  strictInsuranceLock: boolean('strict_insurance_lock').notNull().default(true),
+  hisAutoSync: boolean('his_auto_sync').notNull().default(false),
+  ministerialPrefix: text('ministerial_prefix').notNull(),
+  lifeSavingSlaMinutes: integer('life_saving_sla_minutes').notNull(),
+  emergencySlaMinutes: integer('emergency_sla_minutes').notNull(),
+  bedHoldMinutes: integer('bed_hold_minutes').notNull(),
+  strictInsuranceLock: boolean('strict_insurance_lock').notNull(),
 });
 
 // 10. Restricted Referral Chat & Medical Attachments & Notifications
@@ -255,7 +255,7 @@ export const ambulanceTransfers = pgTable('ambulance_transfers', {
     .notNull()
     .unique(),
   referralRefCode: text('referral_ref_code').notNull().unique(),
-  transferStatus: text('transfer_status').notNull().default('pending'), // 'pending' | 'transferred' | 'not_transferred'
+  transferStatus: text('transfer_status').notNull(), // 'pending' | 'transferred' | 'not_transferred'
   nonTransferReason: text('non_transfer_reason'),
   ambulanceTeam: text('ambulance_team'),
   driverOrParamedic: text('driver_or_paramedic'),

@@ -51,7 +51,13 @@ import {
 } from '../types/rbac.ts';
 
 function nowTimeStr() {
-  return new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Riyadh' });
+}
+
+function nowDateStr() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
 }
 
 function getNextRoleForStatus(status: ReferralStatus): RoleId | null {
@@ -141,6 +147,14 @@ let seededPromise: Promise<void> | null = null;
 export async function ensureSeeded(): Promise<void> {
   if (!seededPromise) seededPromise = Promise.resolve();
   return seededPromise;
+}
+
+export async function getConfiguredHospitalNameDb(): Promise<string> {
+  const rows = await db
+    .select({ hospitalName: systemSettings.hospitalName })
+    .from(systemSettings)
+    .limit(1);
+  return rows[0]?.hospitalName.trim() ?? '';
 }
 
 export async function getFullBootstrapState() {
@@ -265,7 +279,7 @@ export async function getFullBootstrapState() {
               serviceDescription: billing.serviceDescription ?? '',
               medicalJustification: billing.medicalJustification ?? '',
               preferredProvider: billing.preferredProvider ?? '',
-              estimatedDays: billing.estimatedDays ?? 0,
+              estimatedDays: billing.estimatedDays ?? undefined,
               completedByPhysician: billing.completedByPhysician ?? false,
               completedAt: billing.completedAt ?? undefined,
             }
@@ -343,7 +357,7 @@ const EMPTY_SETTINGS: SystemSettings = {
       ? {
           hospitalName: settingsRows[0].hospitalName,
           hisEndpointUrl: settingsRows[0].hisEndpointUrl,
-          hisAutoSync: settingsRows[0].hisAutoSync,
+          hisAutoSync: false,
           ministerialPrefix: settingsRows[0].ministerialPrefix,
           lifeSavingSlaMinutes: settingsRows[0].lifeSavingSlaMinutes,
           emergencySlaMinutes: settingsRows[0].emergencySlaMinutes,
@@ -474,6 +488,7 @@ export async function createOutboundReferralDb(
     diagnosis: string;
     clinicalSummary: string;
     vitals: string;
+    sourceHospital: string;
     targetHospital: string;
     requiredBedCategory: 'عناية' | 'عادي' | 'عزل';
     requiredBedType: string;
@@ -485,53 +500,71 @@ export async function createOutboundReferralDb(
 ) {
   try {
     const t = nowTimeStr();
-    const inserted = await db
-      .insert(referrals)
-      .values({
-        refCode: payload.refCode,
-        direction: 'out',
-        outboundType: payload.outboundType,
-        patientEligibility: payload.patientEligibility,
-        basicInsuranceJson: payload.basicInsurance ?? null,
-        patientName: payload.patientName,
-        nationalId: payload.nationalId,
-        mrn: payload.mrn,
-        age: payload.age,
-        gender: payload.gender,
-        specialty: payload.specialty,
-        diagnosis: payload.diagnosis,
-        clinicalSummary: payload.clinicalSummary,
-        vitals: payload.vitals,
-        sourceHospital: 'مستشفانا (المركز الرئيسي)',
-        targetHospital: payload.targetHospital,
-        classification: payload.outboundType,
-        status: payload.status,
-        hisPulled: false,
-        requiredBedCategory: payload.requiredBedCategory,
-        requiredBedType: payload.requiredBedType,
-        createdBy: actorName,
-        createdAtText: `2026-11-29 ${t}`,
-        updatedAtText: `2026-11-29 ${t}`,
-      })
-      .returning();
-
-    const row = inserted[0];
-    await recordEventAndAudit(
-      row.id,
-      row.refCode,
-      actorName,
-      actorRole,
-      `إنشاء إحالة صادرة (${payload.outboundType}) — ${payload.destinationLabel}`
-    );
+    const row = await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(referrals)
+        .values({
+          refCode: payload.refCode,
+          direction: 'out',
+          outboundType: payload.outboundType,
+          patientEligibility: payload.patientEligibility,
+          basicInsuranceJson: payload.basicInsurance ?? null,
+          patientName: payload.patientName,
+          nationalId: payload.nationalId,
+          mrn: payload.mrn,
+          age: payload.age,
+          gender: payload.gender,
+          specialty: payload.specialty,
+          diagnosis: payload.diagnosis,
+          clinicalSummary: payload.clinicalSummary,
+          vitals: payload.vitals,
+          sourceHospital: payload.sourceHospital,
+          targetHospital: payload.targetHospital,
+          classification: payload.outboundType,
+          status: payload.status,
+          hisPulled: false,
+          requiredBedCategory: payload.requiredBedCategory,
+          requiredBedType: payload.requiredBedType,
+          createdBy: actorName,
+          createdAtText: `${nowDateStr()} ${t}`,
+          updatedAtText: `${nowDateStr()} ${t}`,
+        })
+        .returning();
+      const created = inserted[0];
+      const action = `إنشاء إحالة صادرة (${payload.outboundType}) — ${payload.destinationLabel}`;
+      await tx.insert(referralEvents).values({
+        referralId: created.id,
+        eventKey: `tl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        timestampText: t,
+        actorName,
+        actorRole,
+        action,
+        details: null,
+      });
+      await tx.insert(auditLogs).values({
+        logKey: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        timestampText: t,
+        userId: actorName,
+        userName: actorName,
+        roleId: actorRole,
+        action,
+        targetId: created.refCode,
+      });
+      return created;
+    });
 
     const nextRole = getNextRoleForStatus(payload.status);
     if (nextRole) {
-      await createNotification(
-        nextRole,
-        row.refCode,
-        'معاملة صادرة جديدة',
-        `تم إنشاء الإحالة ${row.refCode} للمريض ${payload.patientName} وتوجيهها إليك.`
-      );
+      try {
+        await createNotification(
+          nextRole,
+          row.refCode,
+          'معاملة صادرة جديدة',
+          `تم إنشاء الإحالة ${row.refCode} للمريض ${payload.patientName} وتوجيهها إليك.`
+        );
+      } catch (error) {
+        console.error('Referral created but notification failed:', error);
+      }
     }
 
     return row;
@@ -581,7 +614,7 @@ export async function assignOutboundBedAndCloseInternalDb(
         assignedBedId: bedRow.bedKey,
         assignedWard: bedRow.ward,
         closureReason: null,
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -628,7 +661,7 @@ export async function routeOutboundNoBedDb(
       .set({
         status: nextStatus,
         noBedReason: reason,
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -708,7 +741,7 @@ export async function submitInsuranceCodingDb(
       .update(referrals)
       .set({
         status: directDrg ? 'awaiting_coordinator_his' : 'awaiting_physician_service_purchase',
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -779,7 +812,7 @@ export async function completeServicePurchaseDb(
       .set({
         classification: 'service_purchase',
         status: 'awaiting_coordinator_his',
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -803,41 +836,6 @@ export async function completeServicePurchaseDb(
   }
 }
 
-export async function pullHisDataDb(
-  refCode: string,
-  options: { eligibilityVerified: boolean; policyExpiryDate: string; notes: string },
-  actorName: string,
-  actorRole: RoleId
-) {
-  try {
-    const t = nowTimeStr();
-    const refRow = await getReferralRowByCode(refCode);
-    if (!refRow) throw new Error('الإحالة غير موجودة.');
-
-    await db
-      .update(referrals)
-      .set({
-        hisPulled: true,
-        eligibilityVerified: options.eligibilityVerified,
-        policyExpiryDate: options.policyExpiryDate,
-        hisNotes: options.notes,
-        updatedAtText: `2026-11-29 ${t}`,
-      })
-      .where(eq(referrals.id, refRow.id));
-
-    await recordEventAndAudit(
-      refRow.id,
-      refCode,
-      actorName,
-      actorRole,
-      `سحب بيانات HIS والتحقق من الأهلية وتاريخ انتهاء الوثيقة (${options.policyExpiryDate})`
-    );
-  } catch (error) {
-    console.error('pullHisDataDb error:', error);
-    throw new Error('تعذر تحديث بيانات HIS.', { cause: error });
-  }
-}
-
 export async function issueMinisterialNumberDb(
   refCode: string,
   ministerialNumber: string,
@@ -846,6 +844,9 @@ export async function issueMinisterialNumberDb(
   actorRole: RoleId
 ) {
   try {
+    if (!ministerialNumber.trim() || !targetHospital.trim()) {
+      throw new Error('الرقم الوزاري والمستشفى المستقبِل مطلوبان.');
+    }
     const t = nowTimeStr();
     const refRow = await getReferralRowByCode(refCode);
     if (!refRow) throw new Error('الإحالة غير موجودة.');
@@ -866,7 +867,7 @@ export async function issueMinisterialNumberDb(
         targetHospital,
         status: nextStatus,
         physicianNotifiedReady: true,
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -903,7 +904,7 @@ export async function classifyReferralDb(
 
     await db
       .update(referrals)
-      .set({ classification, updatedAtText: `2026-11-29 ${t}` })
+      .set({ classification, updatedAtText: `${nowDateStr()} ${t}` })
       .where(eq(referrals.id, refRow.id));
 
     await recordEventAndAudit(
@@ -935,8 +936,9 @@ export async function receiveExternalInboundDb(
     vitals: string;
     specialty: string;
     outboundType: OutboundReferralType;
-    requiredBedCategory: 'عناية' | 'عادي' | 'عزل';
+    requiredBedCategory: 'عناية' | 'عادي' | 'عزل' | null;
     requiredBedType: string;
+    targetHospital: string;
     assignedPhysicianId?: string;
     assignedPhysicianName?: string;
   },
@@ -948,57 +950,74 @@ export async function receiveExternalInboundDb(
     const status = payload.assignedPhysicianId
       ? 'pending_medical_review'
       : 'awaiting_coordinator_inbound_assign';
-
-    const inserted = await db
-      .insert(referrals)
-      .values({
-        refCode: payload.refCode,
-        direction: 'in',
-        patientEligibility: payload.patientEligibility,
-        outboundType: payload.outboundType,
-        ministerialNumber: payload.ministerialNumber,
-        patientName: payload.patientName,
-        nationalId: payload.nationalId,
-        mrn: payload.mrn,
-        age: payload.age,
-        gender: payload.gender,
-        specialty: payload.specialty,
-        assignedPhysicianId: payload.assignedPhysicianId ?? null,
-        assignedPhysicianName: payload.assignedPhysicianName ?? null,
-        diagnosis: payload.diagnosis,
-        clinicalSummary: payload.clinicalSummary,
-        vitals: payload.vitals,
-        sourceHospital: payload.sourceHospital,
-        targetHospital: 'مستشفانا (المركز الرئيسي)',
-        classification: payload.outboundType,
-        status,
-        hisPulled: true,
-        requiredBedCategory: payload.requiredBedCategory,
-        requiredBedType: payload.requiredBedType,
-        createdBy: actorName,
-        createdAtText: `2026-11-29 ${t}`,
-        updatedAtText: `2026-11-29 ${t}`,
-      })
-      .returning();
-
-    const row = inserted[0];
-    await recordEventAndAudit(
-      row.id,
-      row.refCode,
-      actorName,
-      actorRole,
-      payload.assignedPhysicianName
+    const row = await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(referrals)
+        .values({
+          refCode: payload.refCode,
+          direction: 'in',
+          patientEligibility: payload.patientEligibility,
+          outboundType: payload.outboundType,
+          ministerialNumber: payload.ministerialNumber,
+          patientName: payload.patientName,
+          nationalId: payload.nationalId,
+          mrn: payload.mrn,
+          age: payload.age,
+          gender: payload.gender,
+          specialty: payload.specialty,
+          assignedPhysicianId: payload.assignedPhysicianId ?? null,
+          assignedPhysicianName: payload.assignedPhysicianName ?? null,
+          diagnosis: payload.diagnosis,
+          clinicalSummary: payload.clinicalSummary,
+          vitals: payload.vitals,
+          sourceHospital: payload.sourceHospital,
+          targetHospital: payload.targetHospital,
+          classification: payload.outboundType,
+          status,
+          hisPulled: false,
+          requiredBedCategory: payload.requiredBedCategory,
+          requiredBedType: payload.requiredBedType,
+          createdBy: actorName,
+          createdAtText: `${nowDateStr()} ${t}`,
+          updatedAtText: `${nowDateStr()} ${t}`,
+        })
+        .returning();
+      const created = inserted[0];
+      const action = payload.assignedPhysicianName
         ? `استقبال إحالة واردة (${payload.specialty}) وتعيين ${payload.assignedPhysicianName}`
-        : 'استقبال إحالة واردة جديدة'
-    );
+        : 'استقبال إحالة واردة جديدة';
+      await tx.insert(referralEvents).values({
+        referralId: created.id,
+        eventKey: `tl-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        timestampText: t,
+        actorName,
+        actorRole,
+        action,
+        details: null,
+      });
+      await tx.insert(auditLogs).values({
+        logKey: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        timestampText: t,
+        userId: actorName,
+        userName: actorName,
+        roleId: actorRole,
+        action,
+        targetId: created.refCode,
+      });
+      return created;
+    });
 
     if (payload.assignedPhysicianId) {
-      await createNotification(
-        'physician',
-        row.refCode,
-        'إحالة واردة جديدة معينة لك',
-        `تم تعيين الإحالة الواردة ${row.refCode} (${payload.specialty}) لمراجعتك السريرية.`
-      );
+      try {
+        await createNotification(
+          'physician',
+          row.refCode,
+          'إحالة واردة جديدة معينة لك',
+          `تم تعيين الإحالة الواردة ${row.refCode} (${payload.specialty}) لمراجعتك السريرية.`
+        );
+      } catch (error) {
+        console.error('Inbound referral created but notification failed:', error);
+      }
     }
 
     return row;
@@ -1032,7 +1051,7 @@ export async function classifyAndAssignInboundDb(
         assignedPhysicianId,
         assignedPhysicianName,
         status: 'pending_medical_review',
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -1082,7 +1101,6 @@ export async function submitMedicalResponseDb(
       referralId: refRow.id,
       templateId: response.templateId,
       templateTitle: response.templateTitle,
-      mcrFormCode: 'MCR20290',
       decision: response.decision,
       serviceType: refRow.specialty,
       clinicalNotes: response.clinicalNotes,
@@ -1094,7 +1112,7 @@ export async function submitMedicalResponseDb(
       .update(referrals)
       .set({
         status: nextStatus,
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -1162,7 +1180,7 @@ export async function reserveBedForInboundDb(
         status: 'bed_reserved_for_physician',
         assignedBedId: bedRow.bedKey,
         assignedWard: bedRow.ward,
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -1202,7 +1220,7 @@ export async function returnInboundNoBedDb(
       .set({
         status: 'no_bed_return_coordinator',
         noBedReason: reason,
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -1253,7 +1271,7 @@ export async function completeInboundClinicalProceduresDb(
         status: 'awaiting_bed_confirmation',
         inboundClinicalCompleted: true,
         inboundClinicalCompletionNotes: notes,
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -1299,7 +1317,7 @@ export async function confirmActualBedPlacementDb(
       .update(referrals)
       .set({
         status: 'awaiting_patient_arrival',
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 
@@ -1340,7 +1358,7 @@ export async function closeReferralDb(
       .set({
         status: markTransferred ? 'transferred' : 'closed',
         closureReason,
-        updatedAtText: `2026-11-29 ${t}`,
+        updatedAtText: `${nowDateStr()} ${t}`,
       })
       .where(eq(referrals.id, refRow.id));
 

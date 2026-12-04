@@ -26,19 +26,9 @@ const ROLE_OPTIONS: RoleId[] = [
   'medical_director',
 ];
 
-const DEPARTMENT_OPTIONS = [
-  'قسم الباطنية',
-  'قسم الجراحة العامة',
-  'العناية المركزة للكبار',
-  'عناية القلب',
-  'مكتب تنسيق الإحالات',
-  'إدارة الأسرّة والتنويم',
-  'قسم التأمين والترميز الطبي',
-  'الإدارة الطبية',
-];
-
 export const AuthScreen: React.FC = () => {
   const {
+    state,
     authStatus,
     authUser,
     authError,
@@ -63,9 +53,7 @@ export const AuthScreen: React.FC = () => {
 
   // Registration / Pending profile state
   const [fullName, setFullName] = useState(authUser?.fullName || '');
-  const [department, setDepartment] = useState(
-    authUser?.department || DEPARTMENT_OPTIONS[0]
-  );
+  const [department, setDepartment] = useState(authUser?.department || '');
   const [requestedRole, setRequestedRole] = useState<RoleId>(
     authUser?.requestedRole || 'physician'
   );
@@ -474,14 +462,16 @@ export const AuthScreen: React.FC = () => {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <select
+                      required
                       value={department}
                       onChange={(e) => setDepartment(e.target.value)}
                       aria-label="القسم"
                       className="w-full px-3 py-2.5 bg-[#f0f3f5] border border-transparent focus:border-[#0D5C4D] focus:bg-white rounded-xl text-xs text-slate-800 focus:outline-none"
                     >
-                      {DEPARTMENT_OPTIONS.map((dept) => (
-                        <option key={dept} value={dept}>
-                          {dept}
+                      <option value="">{state.departments.length ? 'اختر القسم' : 'لا توجد أقسام مهيأة'}</option>
+                      {state.departments.map((dept) => (
+                        <option key={dept.code} value={dept.nameAr}>
+                          {dept.nameAr}
                         </option>
                       ))}
                     </select>
@@ -632,13 +622,15 @@ export const AuthScreen: React.FC = () => {
                   القسم / الإدارة
                 </label>
                 <select
+                  required
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
                   className="w-full text-sm border border-slate-200 rounded-xl px-3.5 py-2.5 bg-white focus:outline-none focus:border-[#0D5C4D]"
                 >
-                  {DEPARTMENT_OPTIONS.map((dept) => (
-                    <option key={dept} value={dept}>
-                      {dept}
+                  <option value="">{state.departments.length ? 'اختر القسم' : 'لا توجد أقسام مهيأة'}</option>
+                  {state.departments.map((dept) => (
+                    <option key={dept.code} value={dept.nameAr}>
+                      {dept.nameAr}
                     </option>
                   ))}
                 </select>

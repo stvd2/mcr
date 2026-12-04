@@ -115,7 +115,7 @@ export interface ServicePurchaseDetails {
   serviceDescription: string;
   medicalJustification: string;
   preferredProvider: string;
-  estimatedDays: number;
+  estimatedDays?: number;
   completedByPhysician: boolean;
   completedAt?: string;
 }
