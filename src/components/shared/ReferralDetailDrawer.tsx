@@ -28,7 +28,7 @@ interface ReferralDetailDrawerProps {
   initialTab?: DrawerTab;
 }
 
-export type DrawerTab = 'details' | 'comms' | 'mcr20290';
+export type DrawerTab = 'details' | 'comms' | 'medical-report';
 
 export const ReferralDetailDrawer: React.FC<ReferralDetailDrawerProps> = ({
   referral,
@@ -177,15 +177,15 @@ export const ReferralDetailDrawer: React.FC<ReferralDetailDrawerProps> = ({
           {!isInsuranceStrict && (
             <button
               type="button"
-              onClick={() => setActiveTab('mcr20290')}
+              onClick={() => setActiveTab('medical-report')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                activeTab === 'mcr20290'
+                activeTab === 'medical-report'
                   ? 'bg-teal-700 text-white'
                   : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
               }`}
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>نموذج الطباعة (MCR20290)</span>
+              <span>نموذج الطباعة</span>
             </button>
           )}
         </div>
@@ -356,12 +356,14 @@ export const ReferralDetailDrawer: React.FC<ReferralDetailDrawerProps> = ({
                     <span className="font-mono font-medium text-slate-900">
                       {referral.servicePurchase.serviceCode}
                     </span>{' '}
-                    · مقدم الخدمة: {referral.servicePurchase.preferredProvider} · المدة
-                    المقدرة:{' '}
-                    <span className="tabular-nums">
-                      {referral.servicePurchase.estimatedDays}
-                    </span>{' '}
-                    أيام
+                    · مقدم الخدمة: {referral.servicePurchase.preferredProvider}
+                    {referral.servicePurchase.estimatedDays !== undefined && (
+                      <>
+                        {' '}· المدة المقدرة:{' '}
+                        <span className="tabular-nums">{referral.servicePurchase.estimatedDays}</span>{' '}
+                        أيام
+                      </>
+                    )}
                   </div>
                   <div className="text-sm text-slate-800">
                     {referral.servicePurchase.serviceDescription}
@@ -376,11 +378,11 @@ export const ReferralDetailDrawer: React.FC<ReferralDetailDrawerProps> = ({
                 <div className="space-y-2 pb-5 border-b border-slate-200 text-sm">
                   <div className="flex items-center justify-between gap-2">
                     <div className="font-semibold text-slate-900">
-                      الرد الطبي المعتمد (نموذج MCR20290)
+                      الرد الطبي
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('mcr20290')}
+                      onClick={() => setActiveTab('medical-report')}
                       className="text-xs font-medium text-teal-700 hover:underline"
                     >
                       عرض وطباعة التقرير
@@ -584,13 +586,12 @@ export const ReferralDetailDrawer: React.FC<ReferralDetailDrawerProps> = ({
             </div>
           )}
 
-          {/* Tab 3: Approved Print Report (MCR20290) */}
-          {activeTab === 'mcr20290' && !isInsuranceStrict && (
+          {/* Tab 3: Medical Report */}
+          {activeTab === 'medical-report' && !isInsuranceStrict && (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-3 print:hidden">
                 <div className="text-xs text-slate-600">
-                  نموذج الرد والتقرير الطبي المعتمد للإحالات وفق المعيار{' '}
-                  <span className="font-mono font-semibold text-slate-900">MCR20290</span>
+                  نموذج الرد والتقرير الطبي للإحالات
                 </div>
                 <button
                   type="button"
@@ -619,7 +620,7 @@ export const ReferralDetailDrawer: React.FC<ReferralDetailDrawerProps> = ({
                   </div>
                   <div className="text-left space-y-1">
                     <div className="font-mono text-xs font-bold text-slate-900 border border-slate-300 px-2.5 py-1 rounded">
-                      MCR20290
+                      تقرير طبي
                     </div>
                     <div className="font-mono tabular-nums text-xs text-slate-600">
                       {referral.id}
@@ -752,7 +753,7 @@ export const ReferralDetailDrawer: React.FC<ReferralDetailDrawerProps> = ({
                   <div className="border-t border-slate-300 pt-2">
                     إدارة الأسرّة والاعتماد
                     <div className="font-semibold text-slate-900 mt-1">
-                      تاريخ الطباعة: 2026-11-29
+                      تاريخ الطباعة: {new Date().toLocaleDateString('en-GB', { timeZone: 'Asia/Riyadh' })}
                     </div>
                   </div>
                 </div>

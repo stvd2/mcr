@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { DecodedIdToken } from 'firebase-admin/auth';
 import { eq } from 'drizzle-orm';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { adminAuth, firebaseAdminConfigError } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
 import { withTransientRetry } from '../db/repository.ts';
 import { users } from '../db/schema.ts';
@@ -92,6 +92,14 @@ export const requireAuth = async (
   res: Response,
   next: NextFunction
 ) => {
+  if (!adminAuth || firebaseAdminConfigError) {
+    return res.status(503).json({
+      error:
+        firebaseAdminConfigError ||
+        'خدمة Firebase Admin غير مهيأة في بيئة المعاينة؛ تم إيقاف تسجيل الدخول.',
+    });
+  }
+
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'غير مصرح: يرجى تسجيل الدخول أولاً.' });

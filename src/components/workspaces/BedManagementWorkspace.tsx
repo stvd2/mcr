@@ -102,22 +102,24 @@ export const BedManagementWorkspace: React.FC = () => {
     const bed = state.beds.find((b) => b.id === selectedBedId);
     assignOutboundBedAndCloseInternal(activeReferral.id, selectedBedId);
     setActionBanner(
-      `تم تسكين المريض ${activeReferral.patientName} على السرير ${bed?.bedNumber ?? ''} وإغلاق الإحالة الصادرة داخلياً.`
+      `تم تأكيد توفر السرير ${bed?.bedNumber ?? ''} للإحالة ${activeReferral.id} وتحويلها مباشرة إلى المنسق لإصدار الرقم الوزاري.`
     );
     setSelectedBedId('');
   };
 
   const handleOutboundNoBed = () => {
     if (!activeReferral) return;
+    if (!noBedReason.trim()) {
+      setActionBanner('لا يمكن متابعة مسار عدم توفر السرير قبل إدخال السبب من الموظف.');
+      return;
+    }
     const isVisitor = activeReferral.patientEligibility === 'visitor';
-    const reasonText =
-      noBedReason.trim() ||
-      `عدم توفر سرير شاغر في ${activeReferral.requiredBedType}.`;
+    const reasonText = noBedReason.trim();
     routeOutboundNoBed(activeReferral.id, reasonText);
     setActionBanner(
       isVisitor
         ? `تم تحويل معاملة المريض الزائر ${activeReferral.id} آلياً إلى قسم التأمين لعدم توفر السرير.`
-        : `تم تحويل معاملة المريض المؤهل ${activeReferral.id} مباشرة إلى المنسق لعدم توفر السرير.`
+        : `تم تحويل معاملة المريض غير الزائر ${activeReferral.id} إلى قسم DRG بعد حفظ سبب عدم توفر السرير.`
     );
     setNoBedReason('');
   };
@@ -372,7 +374,7 @@ export const BedManagementWorkspace: React.FC = () => {
                           </div>
                           <div className="mt-0.5">
                             {activeReferral.direction === 'outbound'
-                              ? 'يمكنك تسكين المريض على السرير وإغلاق الإحالة داخلياً.'
+                              ? 'بعد تأكيد توفر السرير تنتقل الإحالة مباشرة إلى المنسق لإصدار الرقم الوزاري دون DRG.'
                               : 'يمكنك حجز السرير مبدئياً وإعادة الطلب للطبيب لإكمال الإجراءات.'}
                           </div>
                         </div>
@@ -388,7 +390,7 @@ export const BedManagementWorkspace: React.FC = () => {
                             {activeReferral.direction === 'outbound'
                               ? activeReferral.patientEligibility === 'visitor'
                                 ? 'المريض غير مؤهل (زائر): سيتم تحويل المعاملة آلياً إلى قسم التأمين.'
-                                : 'المريض مؤهل / غير زائر: سيتم تحويل المعاملة مباشرةً إلى المنسق.'
+                                : 'المريض غير زائر: يجب إدخال سبب عدم توفر السرير، ثم تمر المعاملة إلى DRG قبل الرقم الوزاري.'
                               : 'في مسار الوارد: عند عدم توفر السرير تُعاد المعاملة للمنسق للاعتذار.'}
                           </div>
                         </div>
@@ -400,7 +402,7 @@ export const BedManagementWorkspace: React.FC = () => {
                   <div className="space-y-3 pb-5 border-b border-slate-100">
                     <label className="block text-sm font-semibold text-slate-900">
                       {activeReferral.direction === 'outbound'
-                        ? '1. توفر السرير: تسكين المريض وإغلاق الإحالة داخلياً'
+                        ? '1. توفر السرير: تأكيد السرير وتحويل الإحالة للمنسق'
                         : '1. توفر السرير: حجز السرير مبدئياً وإعادة الطلب للطبيب'}
                     </label>
                     <select
@@ -447,7 +449,7 @@ export const BedManagementWorkspace: React.FC = () => {
                         className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors disabled:bg-slate-200 disabled:text-slate-500"
                       >
                         <BedDouble className="w-4 h-4" />
-                        <span>تسكين المريض وتحديث السعة وإغلاق الإحالة داخلياً</span>
+                        <span>تأكيد توفر السرير وتحويل الإحالة للمنسق</span>
                       </button>
                     ) : (
                       <button
@@ -472,7 +474,7 @@ export const BedManagementWorkspace: React.FC = () => {
                       {activeReferral.direction === 'outbound'
                         ? activeReferral.patientEligibility === 'visitor'
                           ? '2. عدم توفر سرير (زائر): تحويل آلي للتأمين'
-                          : '2. عدم توفر سرير (مؤهل): تحويل مباشر للمنسق'
+                          : '2. عدم توفر سرير (غير زائر): سبب إلزامي ثم DRG'
                         : '2. عدم توفر سرير (وارد): إعادة للمنسق للاعتذار'}
                     </label>
                     <input
@@ -508,7 +510,7 @@ export const BedManagementWorkspace: React.FC = () => {
                         {activeReferral.direction === 'outbound'
                           ? activeReferral.patientEligibility === 'visitor'
                             ? 'عدم توفر سرير — تحويل آلي إلى التأمين'
-                            : 'عدم توفر سرير — تحويل مباشر إلى المنسق'
+                            : 'عدم توفر سرير — حفظ السبب ثم تحويل إلى DRG'
                           : 'عدم توفر سرير — إعادة للمنسق للاعتذار'}
                       </span>
                     </button>

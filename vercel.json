@@ -4,6 +4,14 @@
   "outputDirectory": "dist",
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/index" }
+    { "source": "/api/:path*", "destination": "/api/index" },
+    { "source": "/medical-director", "destination": "/" },
+    { "source": "/coordinator", "destination": "/" },
+    { "source": "/doctor", "destination": "/" },
+    { "source": "/beds", "destination": "/" },
+    { "source": "/ambulance", "destination": "/" },
+    { "source": "/drg", "destination": "/" },
+    { "source": "/insurance", "destination": "/" },
+    { "source": "/system-admin", "destination": "/" }
   ]
 }

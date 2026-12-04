@@ -106,14 +106,13 @@ export const MedicalDirectorDashboard: React.FC = () => {
   }, [state.referrals]);
 
   const chartData = useMemo(() => {
-    const base = [...WEEKLY_REFERRAL_SERIES];
-    base[base.length - 1] = {
+    const today = {
       day: 'اليوم (حي)',
       outbound: metrics.outboundCount,
       inbound: metrics.inboundCount,
       transferred: metrics.transferredCount,
     };
-    return chartWindow === 'today' ? [base[base.length - 1]] : base;
+    return chartWindow === 'today' ? [today] : WEEKLY_REFERRAL_SERIES;
   }, [chartWindow, metrics]);
 
   const maxChartVal = useMemo(() => {
@@ -272,6 +271,9 @@ export const MedicalDirectorDashboard: React.FC = () => {
               </span>
             </div>
 
+            {chartWindow === 'week' && chartData.length === 0 && (
+              <p className="mb-2 text-xs text-slate-500">لا تتوفر بيانات أسبوعية تاريخية في قاعدة البيانات بعد.</p>
+            )}
             {/* Responsive SVG Bar Chart */}
             <div className="w-full overflow-x-auto">
               <svg

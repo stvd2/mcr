@@ -111,6 +111,7 @@ export const AmbulanceWorkspace: React.FC = () => {
   const [editTeam, setEditTeam] = useState<string>('');
   const [editDriver, setEditDriver] = useState<string>('');
   const [editNotes, setEditNotes] = useState<string>('');
+  const [editDepartedAt, setEditDepartedAt] = useState<string>('');
   const [savingEdit, setSavingEdit] = useState<boolean>(false);
 
   const [drawerReferral, setDrawerReferral] = useState<ReferralCase | null>(null);
@@ -185,6 +186,7 @@ export const AmbulanceWorkspace: React.FC = () => {
     setEditTeam(activeTransfer.ambulanceTeam ?? '');
     setEditDriver(activeTransfer.driverOrParamedic ?? '');
     setEditNotes(activeTransfer.dispatchNotes ?? '');
+    setEditDepartedAt(activeTransfer.departedAtText ?? '');
   }, [
     activeTransfer?.referralRefCode,
     activeTransfer?.transferStatus,
@@ -192,6 +194,7 @@ export const AmbulanceWorkspace: React.FC = () => {
     activeTransfer?.ambulanceTeam,
     activeTransfer?.driverOrParamedic,
     activeTransfer?.dispatchNotes,
+    activeTransfer?.departedAtText,
   ]);
 
   const counts = useMemo(() => {
@@ -237,8 +240,12 @@ export const AmbulanceWorkspace: React.FC = () => {
       transferStatus: newTransferStatus,
       nonTransferReason:
         newTransferStatus === 'not_transferred' ? newNonTransferReason.trim() : '',
-      ambulanceTeam: newAmbulanceTeam.trim(),
-      driverOrParamedic: newDriverOrParamedic.trim(),
+      ...(newTransferStatus === 'not_transferred'
+        ? {}
+        : {
+            ambulanceTeam: newAmbulanceTeam.trim(),
+            driverOrParamedic: newDriverOrParamedic.trim(),
+          }),
       dispatchNotes: newDispatchNotes.trim(),
     });
     setSavingNew(false);
@@ -282,9 +289,14 @@ export const AmbulanceWorkspace: React.FC = () => {
       refCode: activeTransfer.referralRefCode,
       transferStatus: editStatus,
       nonTransferReason: editStatus === 'not_transferred' ? editReason.trim() : '',
-      ambulanceTeam: editTeam.trim(),
-      driverOrParamedic: editDriver.trim(),
+      ...(editStatus === 'not_transferred'
+        ? {}
+        : {
+            ambulanceTeam: editTeam.trim(),
+            driverOrParamedic: editDriver.trim(),
+          }),
       dispatchNotes: editNotes.trim(),
+      departedAtText: editStatus === 'transferred' ? editDepartedAt.trim() : '',
     });
     setSavingEdit(false);
 
@@ -503,6 +515,7 @@ export const AmbulanceWorkspace: React.FC = () => {
                   )}
                 </div>
 
+                {newTransferStatus !== 'not_transferred' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label
@@ -537,6 +550,7 @@ export const AmbulanceWorkspace: React.FC = () => {
                     />
                   </div>
                 </div>
+                )}
 
                 {/* هل تم النقل؟ */}
                 <div className="space-y-2">
@@ -568,7 +582,11 @@ export const AmbulanceWorkspace: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setNewTransferStatus('not_transferred')}
+                      onClick={() => {
+                        setNewTransferStatus('not_transferred');
+                        setNewAmbulanceTeam('');
+                        setNewDriverOrParamedic('');
+                      }}
                       className={`px-2.5 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
                         newTransferStatus === 'not_transferred'
                           ? 'bg-red-50 border-red-700 text-red-800 font-semibold'
@@ -873,7 +891,11 @@ export const AmbulanceWorkspace: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setEditStatus('not_transferred')}
+                    onClick={() => {
+                      setEditStatus('not_transferred');
+                      setEditTeam('');
+                      setEditDriver('');
+                    }}
                     className={`flex items-center justify-center gap-2 px-3 py-3 text-xs font-semibold rounded-md border transition-colors ${
                       editStatus === 'not_transferred'
                         ? 'bg-red-700 border-red-700 text-white'
@@ -941,7 +963,8 @@ export const AmbulanceWorkspace: React.FC = () => {
                 </div>
               )}
 
-              {/* Crew Fields */}
+              {/* Crew Fields: not applicable when the patient was not transferred */}
+              {editStatus !== 'not_transferred' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label
@@ -976,6 +999,17 @@ export const AmbulanceWorkspace: React.FC = () => {
                   />
                 </div>
               </div>
+              )}
+
+              {editStatus === 'transferred' && (
+                <div className="space-y-1">
+                  <label htmlFor="edit-departed-at" className="block text-[11px] font-medium text-slate-700">
+                    وقت التحرك الفعلي
+                  </label>
+                  <input id="edit-departed-at" type="datetime-local" value={editDepartedAt} onChange={(e) => setEditDepartedAt(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-200 rounded-md focus:outline-none focus:border-teal-700" />
+                  <p className="text-[11px] text-slate-500">يُترك فارغاً حتى يتم توثيق التحرك؛ وقت القرار محفوظ بشكل مستقل.</p>
+                </div>
+              )}
 
               <div className="space-y-1">
                 <label
@@ -995,7 +1029,8 @@ export const AmbulanceWorkspace: React.FC = () => {
               </div>
 
               <div className="text-[11px] text-slate-400 flex items-center justify-between pt-1 border-t border-slate-100">
-                <span>أُضيف بواسطة: {activeTransfer.dispatchedBy}</span>
+                <span>قرار النقل: {activeTransfer.decisionRecordedAtText}</span>
+                <span>التحرك الفعلي: {activeTransfer.departedAtText ?? 'لم يوثق بعد'}</span>
                 <span className="font-mono tabular-nums">{activeTransfer.updatedAtText}</span>
               </div>
 

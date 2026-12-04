@@ -574,12 +574,14 @@ export const SysAdminWorkspace: React.FC = () => {
               <input
                 type="url"
                 dir="ltr"
+                disabled
                 value={settingsDraft.hisEndpointUrl}
                 onChange={(e) =>
                   setSettingsDraft({ ...settingsDraft, hisEndpointUrl: e.target.value })
                 }
                 className="w-full text-sm font-mono border border-slate-200 rounded-md px-3 py-2 text-left focus:outline-none focus:border-teal-700"
               />
+              <p className="mt-1 text-xs text-amber-800">لا يوجد موصل HIS فعلي في التطبيق بعد؛ لن تُستخدم نقطة الاتصال هذه ولا تُسحب بيانات منها.</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -637,13 +639,14 @@ export const SysAdminWorkspace: React.FC = () => {
               <label className="flex items-center gap-2 text-sm text-slate-800 cursor-pointer">
                 <input
                   type="checkbox"
+                  disabled
                   checked={settingsDraft.hisAutoSync}
                   onChange={(e) =>
                     setSettingsDraft({ ...settingsDraft, hisAutoSync: e.target.checked })
                   }
                   className="rounded border-slate-300 text-teal-700 focus:ring-teal-700"
                 />
-                <span>تفعيل السحب الآلي الفوري من HIS عند فتح الإحالة</span>
+                <span>السحب الآلي من HIS (غير متاح حتى تنفيذ موصل حقيقي)</span>
               </label>
               <label className="flex items-center gap-2 text-sm text-slate-800 cursor-pointer">
                 <input

@@ -14,7 +14,6 @@ import { useApp, computeOutboundInitialRouting } from '../../context/AppContext'
 import {
   APPROVED_RESPONSE_TEMPLATES,
   ELIGIBILITY_LABELS,
-  FALLBACK_DEPARTMENTS,
   OUTBOUND_TYPE_LABELS,
 } from '../../data/mockData';
 import {
@@ -60,14 +59,14 @@ export const PhysicianWorkspace: React.FC = () => {
   const [outboundStep, setOutboundStep] = useState(1);
 
   const validateOutboundStep = (step: number): string | null => {
-    if (step === 1 && (!mrn.trim() || !patientName.trim() || !nationalId.trim())) {
-      return 'يرجى تعبئة رقم الملف الطبي واسم المريض ورقم الهوية قبل الانتقال.';
+    if (step === 1 && (!mrn.trim() || !patientName.trim() || !nationalId.trim() || !outboundType || !patientEligibility)) {
+      return 'يرجى إدخال هوية المريض واختيار نوع الإحالة وأهلية المريض.';
     }
-    if (step === 2 && (!diagnosis.trim() || !departmentCode)) {
-      return 'يرجى إدخال التشخيص واختيار القسم قبل الانتقال.';
+    if (step === 2 && (!diagnosis.trim() || !age || Number(age) <= 0 || !gender)) {
+      return 'يرجى إدخال التشخيص والعمر واختيار الجنس قبل الانتقال.';
     }
-    if (step === 3 && !targetHospital.trim()) {
-      return 'يرجى تحديد المستشفى المستقبِل قبل المراجعة.';
+    if (step === 3 && (!departmentCode || !targetHospital.trim() || !requiredBedCategory || !requiredBedWardCode || !requiredBedType)) {
+      return 'يرجى تحديد القسم والمستشفى وفئة السرير والقسم المطلوب قبل المراجعة.';
     }
     return null;
   };
@@ -88,25 +87,24 @@ export const PhysicianWorkspace: React.FC = () => {
   const [mrn, setMrn] = useState('');
   const [patientName, setPatientName] = useState('');
   const [nationalId, setNationalId] = useState('');
-  const [age, setAge] = useState('45');
-  const [gender, setGender] = useState<'ذكر' | 'أنثى'>('ذكر');
-  const [outboundType, setOutboundType] = useState<OutboundReferralType>('inpatient');
-  const [patientEligibility, setPatientEligibility] = useState<PatientEligibility>('eligible');
+  const [age, setAge] = useState('');
+  const [gender, setGender] = useState<'ذكر' | 'أنثى' | ''>('');
+  const [outboundType, setOutboundType] = useState<OutboundReferralType | ''>('');
+  const [patientEligibility, setPatientEligibility] = useState<PatientEligibility | ''>('');
 
-  const [specialty, setSpecialty] = useState('جراحة القلب والأوعية');
-  const [departmentCode, setDepartmentCode] = useState('CVS');
+  const [specialty, setSpecialty] = useState('');
+  const [departmentCode, setDepartmentCode] = useState('');
   const [diagnosis, setDiagnosis] = useState('');
   const [clinicalSummary, setClinicalSummary] = useState('');
   const [visitorHealthStatus, setVisitorHealthStatus] = useState('');
   const [ventilatorHours, setVentilatorHours] = useState('');
-  const [targetHospital, setTargetHospital] = useState('مركز الأمير سلطان للقلب');
-  const [requiredBedCategory, setRequiredBedCategory] = useState<'عناية' | 'عادي' | 'عزل'>('عناية');
-  const [requiredBedWardCode, setRequiredBedWardCode] = useState('ICU');
-  const [requiredBedType, setRequiredBedType] = useState('العناية المركزة للكبار');
+  const [targetHospital, setTargetHospital] = useState('');
+  const [requiredBedCategory, setRequiredBedCategory] = useState<'عناية' | 'عادي' | 'عزل' | ''>('');
+  const [requiredBedWardCode, setRequiredBedWardCode] = useState('');
+  const [requiredBedType, setRequiredBedType] = useState('');
 
   const departmentOptions = useMemo(() => {
-    if (state.departments.length > 0) return state.departments;
-    return FALLBACK_DEPARTMENTS;
+    return state.departments;
   }, [state.departments]);
 
   const handleDepartmentChange = (code: string) => {
@@ -118,7 +116,11 @@ export const PhysicianWorkspace: React.FC = () => {
   const handleRequiredBedWardChange = (code: string) => {
     setRequiredBedWardCode(code);
     const matched = departmentOptions.find((department) => department.code === code);
-    if (!matched) return;
+    if (!matched) {
+      setRequiredBedType('');
+      setRequiredBedCategory('');
+      return;
+    }
     setRequiredBedType(matched.nameAr);
     if (
       matched.bedCategory === 'عناية' ||
@@ -150,13 +152,11 @@ export const PhysicianWorkspace: React.FC = () => {
       servicePurchaseQueue[0]?.id ??
       ''
   );
-  const [serviceCode, setServiceCode] = useState('SRV-EXT-410');
+  const [serviceCode, setServiceCode] = useState('');
   const [serviceDescription, setServiceDescription] = useState('');
   const [medicalJustification, setMedicalJustification] = useState('');
-  const [preferredProvider, setPreferredProvider] = useState(
-    'مستشفى الدكتور سليمان الحبيب التخصصي'
-  );
-  const [estimatedDays, setEstimatedDays] = useState('5');
+  const [preferredProvider, setPreferredProvider] = useState('');
+  const [estimatedDays, setEstimatedDays] = useState('');
 
   // Inbound clinical review & post-reservation completion state
   const inboundQueue = useMemo(
@@ -172,18 +172,10 @@ export const PhysicianWorkspace: React.FC = () => {
       inboundQueue[0]?.id ??
       ''
   );
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
-    APPROVED_RESPONSE_TEMPLATES[0].id
-  );
-  const [decision, setDecision] = useState<MedicalDecisionType>(
-    APPROVED_RESPONSE_TEMPLATES[0].decisionType
-  );
-  const [clinicalNotes, setClinicalNotes] = useState<string>(
-    APPROVED_RESPONSE_TEMPLATES[0].bodyText
-  );
-  const [postReservationNotes, setPostReservationNotes] = useState<string>(
-    'تم استكمال الفحوصات المخبرية وأوامر التنويم وجاهزية الفريق لاستقبال المريض.'
-  );
+  const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [decision, setDecision] = useState<MedicalDecisionType | null>(null);
+  const [clinicalNotes, setClinicalNotes] = useState('');
+  const [postReservationNotes, setPostReservationNotes] = useState('');
 
   const outboundReferrals = useMemo(
     () => state.referrals.filter((r) => r.direction === 'outbound'),
@@ -199,7 +191,9 @@ export const PhysicianWorkspace: React.FC = () => {
   );
 
   const routingPreview = useMemo(
-    () => computeOutboundInitialRouting(outboundType, patientEligibility),
+    () => outboundType && patientEligibility
+      ? computeOutboundInitialRouting(outboundType, patientEligibility)
+      : { destinationLabel: 'أكمل بيانات نوع الإحالة والأهلية لعرض التوجيه' },
     [outboundType, patientEligibility]
   );
 
@@ -211,7 +205,7 @@ export const PhysicianWorkspace: React.FC = () => {
     servicePurchaseQueue[0] ??
     null;
 
-  const handleCreateOutbound = (e: React.FormEvent) => {
+  const handleCreateOutbound = async (e: React.FormEvent) => {
     e.preventDefault();
     setValidationError(null);
 
@@ -228,11 +222,25 @@ export const PhysicianWorkspace: React.FC = () => {
       return;
     }
 
-    const created = createOutboundReferral({
+    if (!state.settings.hospitalName.trim()) {
+      setValidationError('لم يُسجل اسم المنشأة الفعلي في إعدادات النظام؛ لم يتم إنشاء الإحالة.');
+      return;
+    }
+
+    const stepError = [1, 2, 3].map(validateOutboundStep).find(Boolean);
+    if (stepError) {
+      setValidationError(stepError);
+      return;
+    }
+    if (!outboundType || !patientEligibility || !gender || !requiredBedCategory || !departmentCode || !requiredBedType) return;
+
+    let created: ReferralCase;
+    try {
+      created = await createOutboundReferral({
       mrn: mrn.trim(),
       patientName: patientName.trim(),
       nationalId: nationalId.trim(),
-      age: Number(age) || 40,
+      age: Number(age),
       gender,
       outboundType,
       patientEligibility,
@@ -241,8 +249,10 @@ export const PhysicianWorkspace: React.FC = () => {
       diagnosis: diagnosis.trim(),
       clinicalSummary:
         patientEligibility === 'visitor' && visitorHealthStatus.trim()
-          ? `${clinicalSummary.trim() || diagnosis.trim()} — الحالة الصحية للزائر: ${visitorHealthStatus.trim()}`
-          : clinicalSummary.trim() || diagnosis.trim(),
+          ? [clinicalSummary.trim(), `الحالة الصحية للزائر: ${visitorHealthStatus.trim()}`]
+              .filter(Boolean)
+              .join(' — ')
+          : clinicalSummary.trim(),
       vitals:
         patientEligibility === 'visitor' && ventilatorHours.trim()
           ? `ساعات التنفس الصناعي: ${ventilatorHours.trim()}`
@@ -250,7 +260,11 @@ export const PhysicianWorkspace: React.FC = () => {
       targetHospital: targetHospital.trim(),
       requiredBedCategory,
       requiredBedType,
-    });
+      });
+    } catch (error) {
+      setValidationError(error instanceof Error ? error.message : 'تعذر حفظ الإحالة في قاعدة البيانات.');
+      return;
+    }
 
     setBannerMessage(
       `تم إنشاء الإحالة الصادرة ${created.id} وتوجيهها تلقائياً إلى: ${routingPreview.destinationLabel}.`
@@ -258,6 +272,16 @@ export const PhysicianWorkspace: React.FC = () => {
     setMrn('');
     setPatientName('');
     setNationalId('');
+    setAge('');
+    setGender('');
+    setOutboundType('');
+    setPatientEligibility('');
+    setDepartmentCode('');
+    setSpecialty('');
+    setTargetHospital('');
+    setRequiredBedCategory('');
+    setRequiredBedWardCode('');
+    setRequiredBedType('');
     setDiagnosis('');
     setClinicalSummary('');
     setVisitorHealthStatus('');
@@ -269,21 +293,21 @@ export const PhysicianWorkspace: React.FC = () => {
     if (!selectedSpRef) return;
     completeServicePurchase(selectedSpRef.id, {
       isServicePurchase: true,
-      serviceCode: serviceCode.trim() || 'SRV-MED-200',
-      serviceDescription:
-        serviceDescription.trim() || 'حزمة تدخل طبي تخصصي بنظام شراء الخدمة',
-      medicalJustification:
-        medicalJustification.trim() ||
-        'عدم توفر الخدمة محلياً وتغطيتها برموز التأمين وDRG المعتمدة.',
-      preferredProvider: preferredProvider.trim() || selectedSpRef.targetHospital,
-      estimatedDays: Number(estimatedDays) || 4,
+      serviceCode: serviceCode.trim(),
+      serviceDescription: serviceDescription.trim(),
+      medicalJustification: medicalJustification.trim(),
+      preferredProvider: preferredProvider.trim(),
+      estimatedDays: Number(estimatedDays),
       completedByPhysician: true,
     });
     setBannerMessage(
       `تم تعبئة واعتماد نموذج شراء الخدمة للطلب ${selectedSpRef.id} وإرساله إلى المنسق.`
     );
+    setServiceCode('');
     setServiceDescription('');
     setMedicalJustification('');
+    setPreferredProvider('');
+    setEstimatedDays('');
   };
 
   const handleTemplateChange = (templateId: string) => {
@@ -298,19 +322,21 @@ export const PhysicianWorkspace: React.FC = () => {
   const handleSubmitInboundDecision = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedInbound) return;
-    if (decision !== 'accepted' && decision !== 'accepted_with_notes' && !clinicalNotes.trim()) {
-      setValidationError('سبب الرفض أو طلب الاستكمال أو التحويل للطوارئ إلزامي.');
+    if (!decision) {
+      setBannerMessage('اختر القرار السريري قبل الاعتماد.');
       return;
     }
-    const tpl =
-      APPROVED_RESPONSE_TEMPLATES.find((t) => t.id === selectedTemplateId) ??
-      APPROVED_RESPONSE_TEMPLATES[0];
+    if (!clinicalNotes.trim()) {
+      setBannerMessage('أدخل الملاحظات السريرية الفعلية قبل الاعتماد؛ لا توجد قوالب افتراضية محمّلة.');
+      return;
+    }
+    const tpl = APPROVED_RESPONSE_TEMPLATES.find((t) => t.id === selectedTemplateId);
 
     submitMedicalResponse(selectedInbound.id, {
-      templateId: tpl.id,
-      templateTitle: tpl.title,
+      templateId: tpl?.id ?? 'manual',
+      templateTitle: tpl?.title ?? 'رد سريري يدوي',
       decision,
-      clinicalNotes: clinicalNotes.trim() || tpl.bodyText,
+      clinicalNotes: clinicalNotes.trim(),
     });
 
     const isAccepted = decision === 'accepted' || decision === 'accepted_with_notes';
@@ -324,7 +350,7 @@ export const PhysicianWorkspace: React.FC = () => {
   };
 
   const handleCompletePostReservation = () => {
-    if (!selectedInbound) return;
+    if (!selectedInbound || !postReservationNotes.trim()) return;
     completeInboundClinicalProcedures(selectedInbound.id, postReservationNotes.trim());
     setBannerMessage(
       `تم إكمال الإجراءات السريرية للطلب ${selectedInbound.id} وإعادته لإدارة الأسرّة لتأكيد التسكين الفعلي.`
@@ -523,7 +549,7 @@ export const PhysicianWorkspace: React.FC = () => {
                   required
                   value={mrn}
                   onChange={(e) => setMrn(e.target.value)}
-                  placeholder="MRN-884120"
+                  placeholder="أدخل رقم الملف الطبي الفعلي"
                   className="w-full text-sm font-mono tabular-nums border border-slate-200 rounded-md px-3 py-2 focus:outline-none focus:border-teal-700"
                 />
               </div>
@@ -672,7 +698,7 @@ export const PhysicianWorkspace: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  المستشفى المستقبِل المقترح
+                  المستشفى المستقبِل المقترح *
                 </label>
                 <input
                   type="text"
@@ -694,10 +720,11 @@ export const PhysicianWorkspace: React.FC = () => {
                 <select
                   value={requiredBedCategory}
                   onChange={(e) =>
-                    setRequiredBedCategory(e.target.value as 'عناية' | 'عادي' | 'عزل')
+                    setRequiredBedCategory(e.target.value as 'عناية' | 'عادي' | 'عزل' | '')
                   }
                   className="w-full text-sm border border-slate-200 rounded-md px-3 py-2 bg-white focus:outline-none focus:border-teal-700"
                 >
+                  <option value="">اختر فئة السرير</option>
                   <option value="عناية">عناية (ICU / CCU / NICU)</option>
                   <option value="عادي">عادي (تنويم جراحي / باطني)</option>
                   <option value="عزل">عزل (ضغط سالب)</option>
@@ -712,6 +739,7 @@ export const PhysicianWorkspace: React.FC = () => {
                   onChange={(e) => handleRequiredBedWardChange(e.target.value)}
                   className="w-full text-sm border border-slate-200 rounded-md px-3 py-2 bg-white focus:outline-none focus:border-teal-700"
                 >
+                  <option value="">اختر القسم المطلوب</option>
                   {departmentOptions.map((dept) => (
                     <option key={dept.code} value={dept.code}>
                       {dept.nameAr}
@@ -741,6 +769,8 @@ export const PhysicianWorkspace: React.FC = () => {
                   <label className="block text-xs font-medium text-slate-700 mb-1">العمر</label>
                   <input
                     type="number"
+                    min={1}
+                    max={120}
                     value={age}
                     onChange={(e) => setAge(e.target.value)}
                     className="w-full text-sm tabular-nums border border-slate-200 rounded-md px-2 py-2"
@@ -750,9 +780,10 @@ export const PhysicianWorkspace: React.FC = () => {
                   <label className="block text-xs font-medium text-slate-700 mb-1">الجنس</label>
                   <select
                     value={gender}
-                    onChange={(e) => setGender(e.target.value as 'ذكر' | 'أنثى')}
+                    onChange={(e) => setGender(e.target.value as 'ذكر' | 'أنثى' | '')}
                     className="w-full text-sm border border-slate-200 rounded-md px-2 py-2 bg-white"
                   >
+                    <option value="">اختر الجنس</option>
                     <option value="ذكر">ذكر</option>
                     <option value="أنثى">أنثى</option>
                   </select>
@@ -874,7 +905,11 @@ export const PhysicianWorkspace: React.FC = () => {
                         setServiceDescription(ref.servicePurchase.serviceDescription);
                         setMedicalJustification(ref.servicePurchase.medicalJustification);
                         setPreferredProvider(ref.servicePurchase.preferredProvider);
-                        setEstimatedDays(String(ref.servicePurchase.estimatedDays));
+                        setEstimatedDays(
+                          ref.servicePurchase.estimatedDays === undefined
+                            ? ''
+                            : String(ref.servicePurchase.estimatedDays)
+                        );
                       }
                     }}
                     role="option"
@@ -973,6 +1008,7 @@ export const PhysicianWorkspace: React.FC = () => {
                       type="number"
                       min={1}
                       max={90}
+                      required
                       value={estimatedDays}
                       onChange={(e) => setEstimatedDays(e.target.value)}
                       className="w-full text-sm tabular-nums border border-slate-200 rounded-md px-3 py-2 focus:outline-none focus:border-teal-700"
@@ -1052,22 +1088,26 @@ export const PhysicianWorkspace: React.FC = () => {
           <div className="space-y-4 pb-5 border-b border-slate-100">
             <div>
               <label htmlFor="physician-response-template" className="block text-xs font-semibold text-slate-900 mb-2">
-                نماذج الرد الطبي المعتمدة
+                الرد السريري (قوالب معتمدة غير محمّلة)
               </label>
               <select
                 id="physician-response-template"
+                disabled={APPROVED_RESPONSE_TEMPLATES.length === 0}
                 value={selectedTemplateId}
                 onChange={(event) => handleTemplateChange(event.target.value)}
                 className="w-full text-sm border border-slate-200 rounded-md px-3 py-2.5 bg-white focus:outline-none focus:border-teal-700"
               >
-                {APPROVED_RESPONSE_TEMPLATES.map((tpl) => (
+                {APPROVED_RESPONSE_TEMPLATES.length === 0 ? (
+                  <option value="">لا توجد قوالب معتمدة محمّلة</option>
+                ) : APPROVED_RESPONSE_TEMPLATES.map((tpl) => (
                   <option key={tpl.id} value={tpl.id}>
                     {tpl.title}
                   </option>
                 ))}
               </select>
               <p className="text-xs text-slate-500 mt-2">
-                {APPROVED_RESPONSE_TEMPLATES.find((tpl) => tpl.id === selectedTemplateId)?.bodyText}
+                {APPROVED_RESPONSE_TEMPLATES.find((tpl) => tpl.id === selectedTemplateId)?.bodyText ??
+                  'لا توجد قوالب معتمدة محمّلة؛ اكتب القرار السريري والملاحظات يدوياً.'}
               </p>
             </div>
 
@@ -1093,7 +1133,7 @@ export const PhysicianWorkspace: React.FC = () => {
                 )}
               </select>
               <p className="text-xs text-slate-500 mt-2">
-                اختر الإحالة لعرض بياناتها وتطبيق نموذج الرد الطبي المعتمد عليها.
+                اختر الإحالة وأدخل القرار والملاحظات السريرية الفعلية.
               </p>
             </div>
           </div>
@@ -1123,13 +1163,13 @@ export const PhysicianWorkspace: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setDrawerTab('mcr20290');
+                        setDrawerTab('medical-report');
                         setDrawerReferral(selectedInbound);
                       }}
                       className="text-xs font-medium text-slate-700 hover:text-slate-900 inline-flex items-center gap-1"
                     >
                       <Printer className="w-3.5 h-3.5" />
-                      <span>نموذج MCR20290</span>
+                      <span>التقرير الطبي</span>
                     </button>
                     <button
                       type="button"
@@ -1172,6 +1212,7 @@ export const PhysicianWorkspace: React.FC = () => {
                       </label>
                       <textarea
                         rows={3}
+                        required
                         value={postReservationNotes}
                         onChange={(e) => setPostReservationNotes(e.target.value)}
                         className="w-full text-sm border border-slate-200 rounded-md p-2.5 bg-white focus:outline-none focus:border-teal-700"
@@ -1181,6 +1222,7 @@ export const PhysicianWorkspace: React.FC = () => {
                       <button
                         type="button"
                         onClick={handleCompletePostReservation}
+                        disabled={!postReservationNotes.trim()}
                         className="px-5 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors"
                       >
                         إكمال الإجراءات السريرية وإرسال لتأكيد التسكين الفعلي
@@ -1233,9 +1275,11 @@ export const PhysicianWorkspace: React.FC = () => {
 
                     <div className="flex items-center justify-between gap-3 pt-2">
                       <span className="text-xs text-slate-500">
-                        {decision === 'accepted' || decision === 'accepted_with_notes'
-                          ? 'سيُحوّل الطلب تلقائياً إلى إدارة الأسرّة لحجز السرير.'
-                          : 'سيُعاد الطلب إلى المنسق لمتابعة النواقص أو الاعتذار.'}
+                        {!decision
+                          ? 'اختر القرار السريري.'
+                          : decision === 'accepted' || decision === 'accepted_with_notes'
+                            ? 'سيُحوّل الطلب تلقائياً إلى إدارة الأسرّة لحجز السرير.'
+                            : 'سيُعاد الطلب إلى المنسق لمتابعة النواقص أو الاعتذار.'}
                       </span>
                       <button
                         type="submit"

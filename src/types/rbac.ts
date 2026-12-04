@@ -78,7 +78,7 @@ export type ReferralStatus =
   | 'awaiting_bed_confirmation' // Inbound Step 4: Physician completed clinical procedures -> Bed Management confirms actual placement
   | 'awaiting_patient_arrival' // Inbound Step 4: Actual bed placement confirmed -> Coordinator tracks arrival & closes
   | 'awaiting_bed_check' // Outbound Step 2: Inpatient/Emergency routed directly to Bed Management
-  | 'routed_to_insurance' // Outbound Step 2/3: Visitor non-life-saving OR no bed for visitor -> Insurance
+  | 'routed_to_insurance' // Visitor insurance OR non-visitor no-bed direct DRG queue
   | 'awaiting_physician_service_purchase' // Outbound Step 4: Insurance coded DRG/ICD -> returned to Physician for Service Purchase
   | 'awaiting_coordinator_his' // Outbound Step 2/3/4/5: Routed to Coordinator for HIS pull, eligibility expiry check & ministerial issuance
   | 'pending_receiving_hospital' // Outbound Step 5: Ministerial number entered, Physician notified, awaiting receiving hospital acceptance
@@ -115,7 +115,7 @@ export interface ServicePurchaseDetails {
   serviceDescription: string;
   medicalJustification: string;
   preferredProvider: string;
-  estimatedDays: number;
+  estimatedDays?: number;
   completedByPhysician: boolean;
   completedAt?: string;
 }
@@ -355,7 +355,8 @@ export interface AmbulanceTransferRecord {
   driverOrParamedic?: string;
   dispatchNotes?: string;
   dispatchedBy: string;
-  dispatchedAtText: string;
+  decisionRecordedAtText: string;
+  departedAtText?: string;
   updatedBy: string;
   updatedAtText: string;
 }
