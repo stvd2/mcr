@@ -1,10 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
-import { DecodedIdToken } from 'firebase-admin/auth';
 import { eq } from 'drizzle-orm';
-import { adminAuth, firebaseAdminConfigError } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
-import { withTransientRetry } from '../db/repository.ts';
 import { users } from '../db/schema.ts';
+import { getSessionToken, getLocalSession } from '../lib/local-auth.ts';
 
 export interface DbUserRow {
   id: number;
@@ -21,100 +19,21 @@ export interface DbUserRow {
 }
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
   dbUser?: DbUserRow;
 }
 
-export async function getOrCreateAuthenticatedUser(decoded: DecodedIdToken): Promise<DbUserRow> {
-  const email = (decoded.email ?? `${decoded.uid}@hospital.local`).toLowerCase();
-  const displayName = decoded.name || email.split('@')[0];
-  const username = email.split('@')[0];
-
+export const requireAuth = async (req: AuthRequest,res:Response,next:NextFunction) => {
+  res.set('Cache-Control','no-store');
+  const token=getSessionToken(req.headers.authorization);
+  if(!token) return res.status(401).json({error:'يرجى تسجيل الدخول.'});
   try {
-    return await withTransientRetry(async () => {
-      const existingByUid = await db
-        .select()
-        .from(users)
-        .where(eq(users.uid, decoded.uid))
-        .limit(1);
-
-      if (existingByUid[0]) {
-        return existingByUid[0];
-      }
-
-      // Check if an account with the same email already exists (e.g., pre-provisioned by System Admin)
-      const existingByEmail = await db
-        .select()
-        .from(users)
-        .where(eq(users.email, email))
-        .limit(1);
-
-      if (existingByEmail[0]) {
-        const updated = await db
-          .update(users)
-          .set({ uid: decoded.uid, lastActive: 'نشط الآن' })
-          .where(eq(users.id, existingByEmail[0].id))
-          .returning();
-        return updated[0];
-      }
-
-      // Check if any admin user exists yet
-      const inserted = await db
-        .insert(users)
-        .values({
-          uid: decoded.uid,
-          fullName: displayName,
-          username,
-          email,
-          role: 'doctor',
-          department: 'بانتظار التعيين',
-          requestedRole: 'doctor',
-          approvalStatus: 'pending',
-          active: false,
-          lastActive: 'بانتظار اعتماد مدير النظام',
-        })
-        .onConflictDoUpdate({
-          target: users.uid,
-          set: { lastActive: 'نشط الآن' },
-        })
-        .returning();
-
-      return inserted[0];
-    });
-  } catch (error) {
-    console.error('Failed to sync authenticated user with PostgreSQL:', error);
-    throw new Error('تعذر التحقق من بيانات المستخدم في قاعدة البيانات.', { cause: error });
-  }
-}
-
-export const requireAuth = async (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction
-) => {
-  if (!adminAuth || firebaseAdminConfigError) {
-    return res.status(503).json({
-      error:
-        firebaseAdminConfigError ||
-        'خدمة Firebase Admin غير مهيأة في بيئة المعاينة؛ تم إيقاف تسجيل الدخول.',
-    });
-  }
-
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'غير مصرح: يرجى تسجيل الدخول أولاً.' });
-  }
-
-  const token = authHeader.split('Bearer ')[1];
-  try {
-    const decodedToken = await adminAuth.verifyIdToken(token);
-    req.user = decodedToken;
-    req.dbUser = await getOrCreateAuthenticatedUser(decodedToken);
+    const id=await getLocalSession(token);
+    if(!id) return res.status(401).json({error:'انتهت صلاحية الجلسة.'});
+    const [user]=await db.select().from(users).where(eq(users.id,id)).limit(1);
+    if(!user || !user.active || user.approvalStatus!=='approved') return res.status(403).json({error:'الحساب غير معتمد أو موقوف.'});
+    req.dbUser=user;
     next();
-  } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
-    return res.status(401).json({ error: 'انتهت صلاحية الجلسة أو الرمز غير صالح.' });
-  }
+  } catch {return res.status(503).json({error:'تعذر التحقق من الجلسة.'});}
 };
 
 export const requireApproved = (
