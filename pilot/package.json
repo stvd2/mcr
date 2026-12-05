@@ -1,0 +1,14 @@
+{
+  "name": "wasl-hybrid-pilot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "export": "node export.mjs",
+    "watch": "node export.mjs --watch"
+  },
+  "dependencies": {
+    "exceljs": "4.4.0",
+    "pg": "^8.13.0",
+    "dotenv": "^16.4.7"
+  }
+}
