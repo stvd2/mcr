@@ -15,7 +15,8 @@
     "lint": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "seed:admin": "tsx scripts/seed-admin.ts",
-    "sync:users": "tsx scripts/seed-admin.ts --sync-only"
+    "sync:users": "tsx scripts/seed-admin.ts --sync-only",
+    "local:user": "tsx scripts/local-user.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
