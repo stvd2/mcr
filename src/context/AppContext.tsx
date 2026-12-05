@@ -6,26 +6,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {
-  browserLocalPersistence,
-  browserSessionPersistence,
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  onIdTokenChanged,
-  sendPasswordResetEmail,
-  setPersistence,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-  User as FirebaseUser,
-} from 'firebase/auth';
-import {
-  auth,
-  firebaseConfigError,
-  firebaseProjectId,
-  googleAuthProvider,
-} from '../lib/firebase';
 import { DEFAULT_ROLES } from '../data/mockData';
 import {
   AmbulanceTransferRecord,
@@ -302,43 +282,12 @@ function nowDateStr() {
   }).format(new Date());
 }
 
-function translateFirebaseErrorAr(err: unknown): string {
-  const code = (err as { code?: string })?.code ?? '';
-  switch (code) {
-    case 'auth/popup-closed-by-user':
-      return 'تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية. يرجى المحاولة مرة أخرى.';
-    case 'auth/popup-blocked':
-      return 'قام المتصفح بحظر نافذة تسجيل الدخول المنبثقة. يرجى السماح بالنوافذ المنبثقة للموقع ثم إعادة المحاولة.';
-    case 'auth/network-request-failed':
-      return 'تعذر الوصول إلى خدمة التحقق من الهوية، يرجى التحقق من الاتصال والمحاولة مجدداً.';
-    case 'auth/invalid-credential':
-    case 'auth/wrong-password':
-    case 'auth/user-not-found':
-      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
-    case 'auth/invalid-email':
-      return 'صيغة البريد الإلكتروني غير صحيحة.';
-    case 'auth/email-already-in-use':
-      return 'هذا البريد الإلكتروني مسجّل بالفعل. يرجى تسجيل الدخول أو استعادة كلمة المرور.';
-    case 'auth/weak-password':
-      return 'كلمة المرور ضعيفة جداً، يجب أن تتكون من 6 أحرف على الأقل.';
-    case 'auth/operation-not-allowed':
-      return 'تسجيل الدخول بالبريد وكلمة المرور غير مفعّل في مزود الهوية حالياً؛ يمكنك تسجيل الدخول بحساب Google المؤسسي.';
-    case 'auth/user-disabled':
-      return 'تم تعطيل هذا الحساب. يرجى مراجعة مدير النظام.';
-    case 'auth/too-many-requests':
-      return 'تم رصد محاولات متكررة، يرجى الانتظار قليلاً ثم إعادة المحاولة.';
-    default:
-      return 'تعذر إتمام تسجيل الدخول حالياً. يرجى المحاولة مرة أخرى.';
-  }
-}
-
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<AppState>(INITIAL_STATE);
   const [authStatus, setAuthStatus] = useState<AuthStatus>('loading');
   const [authUser, setAuthUser] = useState<ExtendedUserAccount | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const firebaseUserRef = useRef<FirebaseUser | null>(null);
   const tokenRef = useRef<string | null>(null);
   const authSessionGenerationRef = useRef(0);
   const activeActorRef = useRef<{ roleId: RoleId; fullName: string }>({
@@ -363,13 +312,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const getFreshHeaders = useCallback(
     async (extraHeaders?: Record<string, string>): Promise<Record<string, string>> => {
-      if (firebaseUserRef.current) {
-        try {
-          tokenRef.current = await firebaseUserRef.current.getIdToken();
-        } catch {
-          // Keep last valid token in memory during brief background retries
-        }
-      }
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         ...extraHeaders,
@@ -387,11 +329,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const refreshStateFromServer = useCallback(async () => {
-    if (!firebaseUserRef.current && !tokenRef.current) return;
+    if (!tokenRef.current) return;
     const sessionGeneration = authSessionGenerationRef.current;
     try {
       const headers = await getFreshHeaders();
       const res = await fetch('/api/state', { headers });
+      if (res.status === 401 || res.status === 403) {
+        if (sessionGeneration !== authSessionGenerationRef.current) return;
+        ++authSessionGenerationRef.current;
+        tokenRef.current = null;
+        sessionStorage.removeItem('wasl-session');
+        setAuthUser(null);
+        setState(INITIAL_STATE);
+        setAuthStatus('unauthenticated');
+        return;
+      }
       if (!res.ok) return;
       const payload = (await res.json()) as {
         roles: Record<RoleId, RoleDefinition>;
@@ -455,145 +407,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [getFreshHeaders, refreshStateFromServer]
   );
 
-  // Sync Firebase Auth & Session state stably
-  const syncSessionWithBackend = useCallback(async (fbUser: FirebaseUser | null) => {
-    const sessionGeneration = ++authSessionGenerationRef.current;
-    firebaseUserRef.current = fbUser;
-    if (!fbUser) {
-      tokenRef.current = null;
-      setAuthUser(null);
-      setAuthStatus('unauthenticated');
-      return;
+  const syncSessionWithBackend = useCallback(async (token: string | null): Promise<boolean> => {
+    const generation = ++authSessionGenerationRef.current;
+    tokenRef.current = token;
+    if (!token) {
+      sessionStorage.removeItem('wasl-session');
+      setAuthUser(null); setState(INITIAL_STATE); setAuthStatus('unauthenticated');
+      return false;
     }
-
     try {
-      const token = await fbUser.getIdToken();
-      if (sessionGeneration !== authSessionGenerationRef.current) return;
-      tokenRef.current = token;
-      const res = await fetch('/api/auth/session', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (sessionGeneration !== authSessionGenerationRef.current) return;
-
-      if (!res.ok) {
-        const errorBody = (await res.json().catch(() => null)) as { error?: string } | null;
-        setAuthStatus('unauthenticated');
-        setAuthError(
-          errorBody?.error || 'تعذر التحقق من صلاحية الحساب في الخادم، يرجى إعادة المحاولة.'
-        );
-        return;
-      }
-
-      const data = (await res.json()) as { user: ExtendedUserAccount };
-      setAuthUser(data.user);
-      setAuthError(null);
-
-      if (data.user.approvalStatus === 'pending') {
-        setAuthStatus('pending');
-      } else if (data.user.approvalStatus === 'rejected') {
-        setAuthStatus('rejected');
-      } else if (!data.user.active) {
-        setAuthStatus('inactive');
-      } else {
-        setAuthStatus('approved');
-        setState((prev) => {
-          if (data.user.roleId !== 'ambulance_manager') {
-            return { ...prev, activeUserId: data.user.id };
-          }
-          return {
-            ...prev,
-            activeUserId: data.user.id,
-            users: [data.user],
-            referrals: [],
-            beds: [],
-            settings: {
-              hospitalName: '',
-              hisEndpointUrl: '',
-              hisAutoSync: false,
-              ministerialPrefix: '',
-              lifeSavingSlaMinutes: 0,
-              emergencySlaMinutes: 0,
-              bedHoldMinutes: 0,
-              strictInsuranceLock: false,
-            },
-            auditLogs: [],
-            departments: [],
-            hospitals: [],
-            notifications: [],
-            ambulanceTransfers: [],
-          };
-        });
-      }
+      const res = await fetch('/api/auth/session', {headers:{Authorization:'Bearer '+token}});
+      if(generation !== authSessionGenerationRef.current) return false;
+      if(!res.ok) throw new Error('الحساب غير متاح أو انتهت الجلسة.');
+      const data = await res.json() as {user:ExtendedUserAccount};
+      setAuthUser(data.user); setAuthError(null);
+      setState({...INITIAL_STATE,activeUserId:data.user.id});
+      setAuthStatus(data.user.approvalStatus==='pending'?'pending':data.user.approvalStatus==='rejected'?'rejected':!data.user.active?'inactive':'approved');
+      sessionStorage.setItem('wasl-session',token);
+      return true;
     } catch {
-      if (sessionGeneration !== authSessionGenerationRef.current) return;
-      setAuthStatus('unauthenticated');
-      setAuthError('حدث خطأ مؤقت أثناء التحقق من الجلسة. يرجى المحاولة مرة أخرى.');
+      if(generation !== authSessionGenerationRef.current) return false;
+      tokenRef.current=null; sessionStorage.removeItem('wasl-session');
+      setAuthUser(null); setState(INITIAL_STATE); setAuthStatus('unauthenticated');
+      setAuthError('تعذر التحقق من الحساب؛ سجل الدخول مجدداً.');
+      return false;
     }
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    let unsubscribeAuth = () => {};
-    let unsubscribeToken = () => {};
-
-    const startFirebaseSession = async () => {
-      if (firebaseConfigError || !auth || !googleAuthProvider || !firebaseProjectId) {
-        setAuthStatus('unauthenticated');
-        setAuthError(
-          firebaseConfigError ||
-            'إعداد Firebase للمعاينة غير صالح. تم إيقاف تسجيل الدخول لحماية البيئة.'
-        );
-        return;
-      }
-
-      try {
-        const response = await fetch(
-          `/api/health?firebaseProjectId=${encodeURIComponent(firebaseProjectId)}`
-        );
-        const health = (await response.json().catch(() => null)) as {
-          firebaseProjectMatch?: boolean;
-          error?: string;
-        } | null;
-        if (cancelled) return;
-        if (!response.ok || health?.firebaseProjectMatch !== true) {
-          setAuthStatus('unauthenticated');
-          setAuthError(
-            health?.error ||
-              'إعداد Firebase للواجهة والخادم غير متطابق. تم إيقاف تسجيل الدخول في المعاينة.'
-          );
-          return;
-        }
-
-        unsubscribeAuth = onAuthStateChanged(auth, (fbUser) => {
-          void syncSessionWithBackend(fbUser);
-        });
-        unsubscribeToken = onIdTokenChanged(auth, async (fbUser) => {
-          firebaseUserRef.current = fbUser;
-          if (fbUser) {
-            try {
-              tokenRef.current = await fbUser.getIdToken();
-            } catch {
-              // Ignore token refresh transient issues
-            }
-          } else {
-            tokenRef.current = null;
-          }
-        });
-      } catch {
-        if (!cancelled) {
-          setAuthStatus('unauthenticated');
-          setAuthError('تعذر التحقق من إعداد Firebase في المعاينة. تم إيقاف تسجيل الدخول.');
-        }
-      }
-    };
-
-    void startFirebaseSession();
-    return () => {
-      cancelled = true;
-      unsubscribeAuth();
-      unsubscribeToken();
-    };
-  }, [syncSessionWithBackend]);
+  useEffect(() => {void syncSessionWithBackend(sessionStorage.getItem('wasl-session'));},[syncSessionWithBackend]);
 
   // Initial load + silent 12s background refresh for notifications & updates
   useEffect(() => {
@@ -607,122 +448,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.clearInterval(timer);
   }, [authStatus, refreshStateFromServer]);
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async () => {setAuthError('الدخول المحلي فقط في هذه النسخة.');};
+  const signInWithEmail = async (email:string,password:string,_rememberMe:boolean):Promise<boolean> => {
     setAuthError(null);
-    if (!auth || !googleAuthProvider || firebaseConfigError) {
-      setAuthError(firebaseConfigError || 'إعداد Firebase غير صالح؛ تم إيقاف تسجيل الدخول.');
-      return;
-    }
     try {
-      await setPersistence(auth, browserLocalPersistence).catch(() => {});
-      const cred = await signInWithPopup(auth, googleAuthProvider);
-      await syncSessionWithBackend(cred.user);
-    } catch (err) {
-      setAuthError(translateFirebaseErrorAr(err));
-    }
+      const res=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})});
+      const data=await res.json();
+      if(!res.ok || typeof data.token!=='string') {setAuthError(data.error || 'تعذر تسجيل الدخول.');return false;}
+      return await syncSessionWithBackend(data.token);
+    } catch {setAuthError('تعذر الاتصال بالخادم.');return false;}
   };
-
-  const signInWithEmail = async (
-    email: string,
-    password: string,
-    rememberMe: boolean
-  ): Promise<boolean> => {
-    setAuthError(null);
-    if (!auth || firebaseConfigError) {
-      setAuthError(firebaseConfigError || 'إعداد Firebase غير صالح؛ تم إيقاف تسجيل الدخول.');
-      return false;
-    }
-    try {
-      await setPersistence(
-        auth,
-        rememberMe ? browserLocalPersistence : browserSessionPersistence
-      ).catch(() => {});
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      await syncSessionWithBackend(cred.user);
-      return true;
-    } catch (err) {
-      setAuthError(translateFirebaseErrorAr(err));
-      return false;
-    }
+  const signUpWithEmail = async (_payload:unknown):Promise<boolean> => {
+    setAuthError('اطلب من مدير النظام إنشاء حسابك.');return false;
   };
-
-  const signUpWithEmail = async (payload: {
-    fullName: string;
-    email: string;
-    password: string;
-    department: string;
-    requestedRole: RoleId;
-  }): Promise<boolean> => {
-    setAuthError(null);
-    if (!auth || firebaseConfigError) {
-      setAuthError(firebaseConfigError || 'إعداد Firebase غير صالح؛ تم إيقاف إنشاء الحساب.');
-      return false;
-    }
-    try {
-      await setPersistence(auth, browserLocalPersistence).catch(() => {});
-      const cred = await createUserWithEmailAndPassword(
-        auth,
-        payload.email.trim(),
-        payload.password
-      );
-      await updateProfile(cred.user, { displayName: payload.fullName.trim() }).catch(
-        () => {}
-      );
-      const token = await cred.user.getIdToken(true);
-      tokenRef.current = token;
-      firebaseUserRef.current = cred.user;
-
-      // Ensure user row is created in PostgreSQL and pre-filled with requested role/department
-      await syncSessionWithBackend(cred.user);
-      await fetch('/api/auth/register-request', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          fullName: payload.fullName.trim(),
-          department: payload.department,
-          requestedRole: payload.requestedRole,
-        }),
-      });
-      await syncSessionWithBackend(cred.user);
-      return true;
-    } catch (err) {
-      setAuthError(translateFirebaseErrorAr(err));
-      return false;
-    }
+  const resetPasswordWithEmail = async (_email:string):Promise<boolean> => {
+    setAuthError('راجع مدير النظام لإعادة تعيين كلمة المرور.');return false;
   };
-
-  const resetPasswordWithEmail = async (email: string): Promise<boolean> => {
-    setAuthError(null);
-    if (!auth || firebaseConfigError) {
-      setAuthError(firebaseConfigError || 'إعداد Firebase غير صالح؛ تم إيقاف العملية.');
-      return false;
-    }
-    try {
-      await sendPasswordResetEmail(auth, email.trim());
-      return true;
-    } catch (err) {
-      setAuthError(translateFirebaseErrorAr(err));
-      return false;
-    }
-  };
-
   const signOutUser = async () => {
-    setAuthError(null);
-    if (!auth) {
-      setAuthStatus('unauthenticated');
-      return;
-    }
-    try {
-      await signOut(auth);
-      tokenRef.current = null;
-      firebaseUserRef.current = null;
-      setAuthUser(null);
-      setAuthStatus('unauthenticated');
-    } catch {
-      setAuthError('تعذر تسجيل الخروج حالياً.');
+    const token=tokenRef.current;
+    await syncSessionWithBackend(null);
+    if(token) {
+      try {const res=await fetch('/api/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+token}});if(!res.ok)throw Error();}
+      catch {setAuthError('تم الخروج محلياً؛ تعذر إبطال الجلسة على الخادم.');}
     }
   };
 
